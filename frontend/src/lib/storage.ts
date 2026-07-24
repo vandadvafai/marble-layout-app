@@ -40,6 +40,15 @@ export interface SavedState {
   finalization?: FinalizationState | null;
   /** Slab assignments built up in Step 4. */
   assignments?: Assignments;
+  /** Metadata about the inventory the persisted pieces were generated
+   *  against — drives stale-layout detection so cached demo/old-
+   *  inventory pieces never silently drive assignment after an upload.
+   *  (Parts 1-3 of the inventory-driven-layout spec.) */
+  layoutMeta?: {
+    layoutSource?: string;
+    inventoryFingerprint?: string;
+    workingSlabMm?: { width: number; height: number };
+  };
   /** Designer override that lets a slab be assigned to multiple
    *  pieces simultaneously (Step 4). */
   allowDuplicateAssignments?: boolean;

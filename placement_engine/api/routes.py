@@ -141,39 +141,88 @@ def get_demo_layout(demo_id: str) -> dict:
             status_code=500,
             detail=f"demo DXF missing on disk: {dxf_path}",
         )
-    if not SAMPLE_INVENTORY_PATH.exists():
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                "Sample-plan inventory missing from the repo at "
-                f"{SAMPLE_INVENTORY_PATH.relative_to(PROJECT_ROOT)!s}. "
-                "Real project uploads are unaffected — the sample "
-                "plan generator needs this bundled fixture."
-            ),
-        )
-
     geometry = load_target_geometry_from_dxf(dxf_path)
-    inventory = load_inventory(SAMPLE_INVENTORY_PATH)
     plan = (
         load_architectural_plan(plan_path) if plan_path.exists()
         # Plans are optional — return an empty placeholder if the
         # demo only has a DXF. Validation overlays will then be empty.
         else None
     )
-    layout = generate_tile_layout_from_inventory(
-        geometry, inventory.slabs,
-        source_inventory_path=str(SAMPLE_INVENTORY_PATH),
+
+    # Part 4 — source of truth: when a valid uploaded inventory exists,
+    # the working slab (and therefore every generated piece) comes from
+    # the uploaded standardized USABLE median — never the bundled demo
+    # inventory, raw Excel dims, or a hard-coded tile. The sample
+    # inventory is only the fallback for a fresh install with nothing
+    # uploaded yet.
+    from placement_engine.api.inventory_source import SOURCE_UPLOADED
+    from placement_engine.inventory.fingerprint import inventory_fingerprint
+    from placement_engine.layout.inventory_stats import (
+        compute_inventory_dimension_summary,
     )
+    from placement_engine.layout.l_shape import generate_l_shape_6_4
+
+    try:
+        source = resolve_inventory_source(PROJECT_ROOT)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    # Any real resolved inventory (an upload OR an env-pinned inventory)
+    # drives the working slab. Only a fresh install with nothing at all
+    # (``is_empty``) falls back to the bundled sample plan.
+    using_uploaded = (not source.is_empty) and source.path is not None
+    _ = SOURCE_UPLOADED  # kept imported for the source-label vocabulary
+    if using_uploaded:
+        active_inv = load_inventory(source.path)
+        summary = compute_inventory_dimension_summary(active_inv.slabs)
+        tile_w = float(summary.median_width_mm)
+        tile_h = float(summary.median_height_mm)
+        fingerprint = inventory_fingerprint(active_inv.slabs)
+        layout_source = "uploaded_inventory"
+        if demo_id == "l_shape":
+            # Canonical 6+4 L-shape, sized to the uploaded usable median.
+            layout = generate_l_shape_6_4(tile_w, tile_h)
+        else:
+            layout = generate_tile_layout_from_inventory(
+                geometry, active_inv.slabs,
+                source_inventory_path=str(source.path),
+            )
+    else:
+        # Fresh install / no upload — bundled sample-plan behaviour.
+        if not SAMPLE_INVENTORY_PATH.exists():
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Sample-plan inventory missing from the repo at "
+                    f"{SAMPLE_INVENTORY_PATH.relative_to(PROJECT_ROOT)!s}. "
+                    "Real project uploads are unaffected — the sample "
+                    "plan generator needs this bundled fixture."
+                ),
+            )
+        inventory = load_inventory(SAMPLE_INVENTORY_PATH)
+        layout = generate_tile_layout_from_inventory(
+            geometry, inventory.slabs,
+            source_inventory_path=str(SAMPLE_INVENTORY_PATH),
+        )
+        tile_w = float(layout.tile_width_mm)
+        tile_h = float(layout.tile_height_mm)
+        fingerprint = ""
+        layout_source = "demo"
 
     log.info(
-        "demo %s loaded: %d pieces, plan=%s",
-        demo_id, len(layout.pieces), "yes" if plan else "no",
+        "demo %s loaded: %d pieces, source=%s, tile=%.0f×%.0f, plan=%s",
+        demo_id, len(layout.pieces), layout_source, tile_w, tile_h,
+        "yes" if plan else "no",
     )
 
     response: dict = {
         "demo_id": demo_id,
         "label": meta["label"],
         "layout": serialize_layout_for_editor(layout),
+        # Part 3/4 metadata: lets the frontend persist + detect staleness.
+        "layout_source": layout_source,
+        "working_slab_mm": {"width": tile_w, "height": tile_h},
+        "inventory_fingerprint": fingerprint,
     }
     if plan is not None:
         response["plan"] = serialize_plan_for_editor(plan)
@@ -255,6 +304,14 @@ def regenerate_demo_layout(
         else None
     )
 
+    from placement_engine.api.inventory_source import SOURCE_UPLOADED
+    from placement_engine.inventory.fingerprint import inventory_fingerprint
+    from placement_engine.layout.inventory_stats import (
+        compute_inventory_dimension_summary,
+    )
+    from placement_engine.layout.l_shape import generate_l_shape_6_4
+
+    is_l_shape = demo_id == "l_shape"
     tw = body.tile_width_mm
     th = body.tile_height_mm
     if tw is not None and th is not None:
@@ -266,10 +323,12 @@ def regenerate_demo_layout(
                 status_code=400,
                 detail=f"tile dimensions must be positive: {tw}×{th}",
             )
-        layout = generate_tile_layout(
-            geometry,
-            tile_width_mm=float(tw),
-            tile_height_mm=float(th),
+        # The L-shape keeps its 6+4 structure at any working-slab size.
+        layout = (
+            generate_l_shape_6_4(float(tw), float(th)) if is_l_shape
+            else generate_tile_layout(
+                geometry, tile_width_mm=float(tw), tile_height_mm=float(th),
+            )
         )
         chosen = {
             "tile_width_mm": float(tw),
@@ -291,12 +350,19 @@ def regenerate_demo_layout(
                     "tile_height_mm."
                 ),
             )
-        layout = generate_tile_layout_from_inventory(
-            geometry, inventory.slabs,
-            source_inventory_path=str(
-                source.path or SAMPLE_INVENTORY_PATH,
-            ),
-        )
+        if is_l_shape:
+            summary = compute_inventory_dimension_summary(inventory.slabs)
+            layout = generate_l_shape_6_4(
+                float(summary.median_width_mm),
+                float(summary.median_height_mm),
+            )
+        else:
+            layout = generate_tile_layout_from_inventory(
+                geometry, inventory.slabs,
+                source_inventory_path=str(
+                    source.path or SAMPLE_INVENTORY_PATH,
+                ),
+            )
         chosen = {
             "tile_width_mm": float(layout.tile_width_mm),
             "tile_height_mm": float(layout.tile_height_mm),
@@ -309,12 +375,24 @@ def regenerate_demo_layout(
         chosen["tile_width_mm"], chosen["tile_height_mm"], chosen["basis"],
     )
 
+    _ = SOURCE_UPLOADED  # kept for the source-label vocabulary
+    layout_source = (
+        "uploaded_inventory" if not source.is_empty else "demo"
+    )
     response: dict = {
         "demo_id": demo_id,
         "label": meta["label"],
         "layout": serialize_layout_for_editor(layout),
         "tile_choice": chosen,
         "inventory_source_label": source.source_label,
+        "layout_source": layout_source,
+        "working_slab_mm": {
+            "width": chosen["tile_width_mm"],
+            "height": chosen["tile_height_mm"],
+        },
+        "inventory_fingerprint": (
+            inventory_fingerprint(inventory.slabs) if inventory else ""
+        ),
     }
     if plan is not None:
         response["plan"] = serialize_plan_for_editor(plan)

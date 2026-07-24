@@ -95,6 +95,12 @@ export interface DemoLayoutResponse {
   label: string;
   layout: Layout;
   plan?: Plan;
+  /** 'uploaded_inventory' | 'demo' — how the working slab was derived. */
+  layout_source?: string;
+  /** Working slab (mm) the layout was generated at. */
+  working_slab_mm?: { width: number; height: number };
+  /** Fingerprint of the inventory the layout was generated from. */
+  inventory_fingerprint?: string;
 }
 
 export interface DemoIndexEntry {
@@ -364,6 +370,10 @@ export interface InventoryInfo {
   /** Dimension statistics computed from the valid slabs. null when
    *  the inventory has no usable rows. */
   stats: InventoryStats | null;
+  /** Stable hash of the standardized USABLE inventory. Used to detect
+   *  when a persisted layout was generated against a different
+   *  inventory (stale-layout detection). '' when no inventory. */
+  inventory_fingerprint?: string;
 }
 
 /** Response shape from POST /api/demo-layouts/{demo_id}/regenerate.
@@ -380,6 +390,9 @@ export interface RegenerateLayoutResponse {
     basis: "explicit_override" | "inventory_median";
   };
   inventory_source_label: string;
+  layout_source?: string;
+  working_slab_mm?: { width: number; height: number };
+  inventory_fingerprint?: string;
 }
 
 // ---------------------------------------------------------------------------

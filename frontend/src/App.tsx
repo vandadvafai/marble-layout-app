@@ -67,6 +67,9 @@ import {
 } from "./lib/imageReadiness";
 import { addSeamAndSplit } from "./lib/seamAdd";
 import { deriveSeams } from "./lib/seams";
+import LayoutStaleBanner from "./components/LayoutStaleBanner";
+import { evaluateLayoutStaleness } from "./lib/layoutStaleness";
+import type { PersistedLayoutMeta } from "./lib/layoutStaleness";
 import {
   clearSavedState, loadSavedState, saveState,
 } from "./lib/storage";
@@ -172,6 +175,11 @@ export default function App() {
     { tile_width_mm: number; tile_height_mm: number;
       basis: "explicit_override" | "inventory_median" } | null
   >(null);
+
+  // Metadata about the inventory the CURRENT pieces were generated
+  // from — the basis for stale-layout detection (spec Parts 1-3).
+  const [layoutMeta, setLayoutMeta] = useState<PersistedLayoutMeta | null>(null);
+  const [regenerating, setRegenerating] = useState(false);
 
   // Mode switch with selection cleanup (0.1.41).
   //
@@ -337,6 +345,13 @@ export default function App() {
       .then((res) => {
         if (cancelled) return;
         setData(res);
+        // Layout metadata for stale detection: what inventory these
+        // pristine pieces were generated from.
+        setLayoutMeta({
+          layoutSource: res.layout_source,
+          inventoryFingerprint: res.inventory_fingerprint,
+          workingSlabMm: res.working_slab_mm,
+        });
         const seedPlan = res.plan ?? emptyPlan(res.layout.target.target_id);
         setOriginalPieces(res.layout.pieces);
         setOriginalPlan(seedPlan);
@@ -348,6 +363,10 @@ export default function App() {
           setLastSavedAt(saved.savedAt);
           if (saved.finalization) setFinalization(saved.finalization);
           if (saved.assignments) setAssignments(saved.assignments);
+          // Restored pieces carry the inventory meta they were built
+          // against — that (not the freshly-fetched layout) is what
+          // stale detection must compare.
+          if (saved.layoutMeta) setLayoutMeta(saved.layoutMeta);
           if (saved.allowDuplicateAssignments) {
             setAllowDuplicateAssignments(true);
           }
@@ -496,6 +515,7 @@ export default function App() {
         allowDuplicateAssignments,
         advancedFactoryEnabled,
         advancedManufacturingPolicy: advancedPolicy,
+        layoutMeta: layoutMeta ?? undefined,
       });
       setLastSavedAt(savedAt);
     }, SAVE_DEBOUNCE_MS);
@@ -508,8 +528,65 @@ export default function App() {
   }, [
     data, isEdited, editedPieces, editedPlan,
     currentStep, finalization, assignments, allowDuplicateAssignments,
-    advancedFactoryEnabled, advancedPolicy,
+    advancedFactoryEnabled, advancedPolicy, layoutMeta,
   ]);
+
+  // --- stale-layout detection (spec Parts 1-3) ----------------------------
+  const currentInventory = useMemo(() => ({
+    fingerprint: inventoryInfo?.inventory_fingerprint ?? "",
+    medianWidthMm: inventoryInfo?.stats?.median_width_mm ?? null,
+    medianHeightMm: inventoryInfo?.stats?.median_height_mm ?? null,
+    hasInventory: (inventoryInfo?.valid_count ?? 0) > 0,
+  }), [inventoryInfo]);
+  const staleness = useMemo(
+    () => evaluateLayoutStaleness(layoutMeta, currentInventory),
+    [layoutMeta, currentInventory],
+  );
+
+  const onRegenerateForInventory = useCallback(async () => {
+    if (!data) return;
+    const w = inventoryInfo?.stats?.median_width_mm;
+    const h = inventoryInfo?.stats?.median_height_mm;
+    setRegenerating(true);
+    try {
+      const res = await regenerateLayout(
+        data.demo_id,
+        w != null && h != null
+          ? { tile_width_mm: w, tile_height_mm: h } : undefined,
+      );
+      const seedPlan = res.plan ?? emptyPlan(res.layout.target.target_id);
+      setData((prev) => (prev
+        ? { ...prev, layout: res.layout, plan: res.plan ?? prev.plan } : prev));
+      setOriginalPieces(res.layout.pieces);
+      setOriginalPlan(seedPlan);
+      history.reset({ pieces: res.layout.pieces, plan: seedPlan });
+      // Regenerating replaces the geometry → clear old assignments +
+      // finalization so nothing references stale pieces (Part 2).
+      setAssignments({});
+      setFinalization(null);
+      setTileChoice(res.tile_choice ?? null);
+      setLayoutMeta({
+        layoutSource: res.layout_source ?? "uploaded_inventory",
+        inventoryFingerprint:
+          res.inventory_fingerprint ?? currentInventory.fingerprint,
+        workingSlabMm: res.working_slab_mm
+          ?? (w != null && h != null ? { width: w, height: h } : undefined),
+      });
+      setCurrentStep(2);
+    } finally {
+      setRegenerating(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, inventoryInfo, history, currentInventory]);
+
+  const onKeepExistingLayout = useCallback(() => {
+    // Explicit advanced override — never re-flag; fit validation stays.
+    setLayoutMeta((prev) => ({
+      ...(prev ?? {}),
+      layoutSource: "manual",
+      inventoryFingerprint: currentInventory.fingerprint,
+    }));
+  }, [currentInventory]);
 
   // --- keyboard shortcuts: Cmd/Ctrl+Z, Cmd/Ctrl+Shift+Z --------------------
   useEffect(() => {
@@ -1007,6 +1084,16 @@ export default function App() {
   // unreachable step land on a banner instead. Step 4 is the main
   // user-facing case (blocked before slab upload).
   const requestStepChange = useCallback((next: WorkflowStep) => {
+    // Part 2: a stale/incompatible layout blocks assignment (Step 4)
+    // until the designer regenerates or explicitly keeps it.
+    if (next === 4 && staleness.stale) {
+      setStepBlockedMessage(
+        "This layout was generated from a different working slab size. "
+        + "Regenerate it to match the uploaded slabs (or keep it as an "
+        + "advanced override) before assignment.",
+      );
+      return;
+    }
     const g = gates[next];
     if (g.reached) {
       setCurrentStep(next);
@@ -1014,7 +1101,7 @@ export default function App() {
       return;
     }
     if (g.blockedReason) setStepBlockedMessage(g.blockedReason);
-  }, [gates]);
+  }, [gates, staleness.stale]);
 
   const showStepBlockedMessage = useCallback(
     (_step: WorkflowStep, reason: string) => {
@@ -1335,6 +1422,14 @@ export default function App() {
         >
           {stepBlockedMessage}
         </div>
+      )}
+      {staleness.stale && currentStep !== 1 && (
+        <LayoutStaleBanner
+          result={staleness}
+          onRegenerate={onRegenerateForInventory}
+          onKeep={onKeepExistingLayout}
+          busy={regenerating}
+        />
       )}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
       <ExportingOverlay
