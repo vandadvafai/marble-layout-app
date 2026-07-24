@@ -20,6 +20,7 @@ import { memo, useEffect, useState } from "react";
 
 import { cutDimsForPiece } from "../lib/pieceGeom";
 import { computePieceRisk } from "../lib/pieceRisk";
+import { resolveSlabImageState, slabImageCopy } from "../lib/slabImageState";
 import type {
   EditorMode, InventoryMatchResponse, Layout, Piece, PieceMatchResult,
   Seam, Selection, ValidationResult,
@@ -214,12 +215,21 @@ function PieceBody({
                 (e.target as HTMLImageElement).style.display = "none";
               }}
             />
-          ) : (
-            <div className="props-slab-photo-empty">
-              <strong>No image</strong>
-              <span>this slab was uploaded without a photo</span>
-            </div>
-          )}
+          ) : (() => {
+            // Distinct states — never conflate a genuinely photo-less
+            // slab with a stale/unresolved calibrated-image path.
+            const state = resolveSlabImageState({
+              hasImagePath: hasSlabImage,
+              calibration: calibrationInfo,
+            });
+            const copy = slabImageCopy(state);
+            return (
+              <div className="props-slab-photo-empty">
+                <strong>{copy.title}</strong>
+                {copy.detail && <span>{copy.detail}</span>}
+              </div>
+            );
+          })()}
           <div className="props-slab-photo-caption">
             <span className="props-slab-photo-id" title={assignedSlabId}>
               {assignedSlabId}

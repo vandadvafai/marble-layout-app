@@ -830,6 +830,8 @@ def _inventory_info_dict(source, result) -> dict:
             log.warning("inventory stats failed: %s", exc)
             stats = None
 
+    from placement_engine.inventory.fingerprint import inventory_fingerprint
+
     return {
         "source_label": source.source_label,
         "source_description": source_label_description(source.source_label),
@@ -838,6 +840,11 @@ def _inventory_info_dict(source, result) -> dict:
         "skipped_count": result.skipped_count,
         "total_records": result.total_records,
         "stats": stats,
+        # Stale-layout detection: a stable hash of the standardized
+        # usable stock. The frontend persists this alongside a
+        # generated layout and re-generates when it no longer matches
+        # the active inventory (see Part 1/3 of the layout spec).
+        "inventory_fingerprint": inventory_fingerprint(result.slabs),
     }
 
 
