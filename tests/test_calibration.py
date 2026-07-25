@@ -174,6 +174,94 @@ def test_rectify_to_dims_produces_target_size(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# gradient-projection fallback (raw warehouse rack photos)
+#
+# Regression for the real-photo investigation: a dark, veined slab sitting
+# in a rack is thrown into the background by global Otsu and its textured
+# contour never approximates to four vertices, so the contour path returns
+# None. The projection fallback recovers the slab rectangle from edge
+# energy, excluding the rack, and never selects the image border.
+# ---------------------------------------------------------------------------
+
+
+def _dark_veined_slab_in_frame(
+    w: int = 900, h: int = 560, inset_x: int = 60, inset_y: int = 80,
+) -> np.ndarray:
+    """Dark scene with a dark, heavily-veined slab inset from the frame and
+    a brighter margin (mock rack) just outside its edges."""
+    rng = np.random.default_rng(3)
+    img = np.full((h, w, 3), 40, np.uint8)
+    img = (img + rng.integers(0, 10, (h, w, 3), dtype=np.uint8)).astype(np.uint8)
+    cv2.rectangle(img, (inset_x, inset_y), (w - inset_x, h - inset_y), (28, 26, 24), -1)
+    for _ in range(1500):
+        x = int(rng.integers(inset_x, w - inset_x))
+        y = int(rng.integers(inset_y, h - inset_y))
+        cv2.line(img, (x, y),
+                 (x + int(rng.integers(-60, 60)), y + int(rng.integers(-6, 6))),
+                 (190, 180, 150), int(rng.integers(1, 3)))
+    cv2.rectangle(img, (inset_x - 8, inset_y - 8),
+                  (w - inset_x + 8, h - inset_y + 8), (150, 150, 150), 8)
+    return img
+
+
+def test_projection_fallback_recovers_inset_dark_slab():
+    from placement_engine.calibration.corners import _detect_by_projection
+    img = _dark_veined_slab_in_frame()
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    result = _detect_by_projection(gray, img.shape[1], img.shape[0], 0.10)
+    assert result is not None
+    tl = result.corners.top_left
+    br = result.corners.bottom_right
+    # True slab is (60, 80)-(840, 480); allow a generous edge-localisation band.
+    assert 20 <= tl[0] <= 100 and 40 <= tl[1] <= 120
+    assert 800 <= br[0] <= 880 and 440 <= br[1] <= 520
+    assert result.rectangularity == 1.0
+    assert result.confidence >= 0.45
+
+
+def test_projection_fallback_never_selects_the_image_border():
+    from placement_engine.calibration.corners import _detect_by_projection
+    img = _dark_veined_slab_in_frame()
+    w, h = img.shape[1], img.shape[0]
+    result = _detect_by_projection(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), w, h, 0.10)
+    assert result is not None
+    # Every corner is strictly inside the frame — the rack/border is excluded.
+    for pt in (result.corners.top_left, result.corners.top_right,
+               result.corners.bottom_right, result.corners.bottom_left):
+        assert 2 <= pt[0] <= w - 2
+        assert 2 <= pt[1] <= h - 2
+    assert result.coverage < 0.995
+
+
+def test_projection_fallback_returns_none_on_flat_image():
+    from placement_engine.calibration.corners import _detect_by_projection
+    rng = np.random.default_rng(0)
+    flat = (np.full((520, 800, 3), 50, np.uint8)
+            + rng.integers(0, 8, (520, 800, 3), dtype=np.uint8)).astype(np.uint8)
+    result = _detect_by_projection(
+        cv2.cvtColor(flat, cv2.COLOR_BGR2GRAY), 800, 520, 0.10)
+    # No slab edges → weak confidence → None (preserves the safe-failure
+    # contract so the slab still routes to Needs Review, not a false quad).
+    assert result is None
+
+
+def test_contour_success_still_wins_over_projection():
+    # A clean bright slab on a dark background must still be handled by the
+    # fast contour path (rectangularity ~1), unchanged by the fallback.
+    from placement_engine.calibration.corners import _detect_by_contour
+    img = np.zeros((512, 512, 3), np.uint8)
+    img[:, :] = (30, 30, 30)
+    cv2.rectangle(img, (60, 60), (452, 452), (215, 190, 155), -1)
+    gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+    contour = _detect_by_contour(gray, 512, 512, 0.10)
+    assert contour is not None and contour.rectangularity >= 0.9
+    # The dispatcher returns this contour result directly.
+    full = detect_slab_corners(img)
+    assert full is not None
+    assert abs(full.corners.top_left[0] - contour.corners.top_left[0]) < 1e-6
+
+
+# ---------------------------------------------------------------------------
 # calibrate_slab — end-to-end classification
 # ---------------------------------------------------------------------------
 

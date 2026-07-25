@@ -18,6 +18,7 @@ synthetic 128 × 128 fixtures.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final
 
 import cv2
 import numpy as np
@@ -100,16 +101,21 @@ def detect_slab_corners(
 ) -> CornerDetectionResult | None:
     """Auto-detect the slab quadrilateral in ``image_bgr``.
 
-    Pipeline:
-      1. Grayscale + Gaussian blur.
-      2. Adaptive threshold to isolate the slab from the
-         background.
-      3. Morphological close to bridge small gaps.
-      4. Find the largest external contour.
-      5. Approximate to a polygon; accept only 4-vertex results.
+    Two strategies, tried in order:
 
-    Returns ``None`` when no quadrilateral survives the checks so
-    the caller can send the slab to Needs Review.
+      1. **Contour** (fast path) — Otsu threshold + morphology +
+         largest external contour approximated to a 4-gon. Works when
+         the slab is clearly brighter/darker than a uniform background
+         (pre-cropped scans, clean fixtures).
+      2. **Gradient projection** (fallback) — when the contour path
+         can't isolate a clean quad, find the four slab edges from the
+         column/row Sobel-energy profiles. This recovers dark, veined
+         slabs sitting in a rack, where a single global threshold can't
+         separate the slab from equally-dark rack/shadow and the
+         textured contour never approximates to exactly four vertices.
+
+    Returns ``None`` only when neither strategy finds a plausible
+    rectangle, so the caller can send the slab to Needs Review.
     """
     if image_bgr is None or image_bgr.size == 0:
         return None
@@ -119,6 +125,31 @@ def detect_slab_corners(
 
     gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
     blur = cv2.GaussianBlur(gray, (5, 5), 0)
+
+    contour_result = _detect_by_contour(blur, w, h, min_coverage)
+    # A well-formed contour quad (clean scans, synthetic fixtures) wins
+    # immediately. A degenerate one — e.g. the largest contour collapses
+    # to a near-flat sliver along a frame edge, giving rectangularity ~0 —
+    # is worse than nothing and must not shadow the projection fallback.
+    if contour_result is not None and contour_result.rectangularity >= 0.5:
+        return contour_result
+
+    # Fallback: the contour method could not isolate a plausible quad
+    # (typical of a dark veined slab on a rack). Recover the rectangle
+    # from edge projections. Isolated to this raw-photo path — the
+    # green-boundary branch never reaches here.
+    projection_result = _detect_by_projection(gray, w, h, min_coverage)
+    if projection_result is not None:
+        return projection_result
+    # Neither strategy is confident; hand back the weak contour result if
+    # we have one (still gives the operator a starting quad) else None.
+    return contour_result
+
+
+def _detect_by_contour(
+    blur: np.ndarray, w: int, h: int, min_coverage: float,
+) -> CornerDetectionResult | None:
+    """Largest-external-contour → 4-gon strategy (the original path)."""
     # Otsu picks the threshold automatically; INV so the slab
     # (typically brighter than the darker workshop background)
     # comes out as 1. When it doesn't we fall back to the
@@ -162,6 +193,78 @@ def detect_slab_corners(
         corners=corners,
         confidence=confidence,
         rectangularity=rectangularity,
+        coverage=float(coverage),
+    )
+
+
+# --- Gradient-projection fallback ------------------------------------------
+# Tuned against real warehouse rack photos where the slab is a dark, veined
+# rectangle that (a) global Otsu throws into the background class and
+# (b) whose textured contour never approximates to exactly four vertices.
+# Each slab edge is searched only within an inset band from the frame so the
+# image border itself can never be selected.
+_PROJ_BAND_MIN: Final = 0.02   # start of each side's search band (frac)
+_PROJ_BAND_MAX: Final = 0.22   # end of each side's search band (frac)
+_PROJ_MAX_COVERAGE: Final = 0.995  # reject frame-filling (border) results
+_PROJ_MIN_CONFIDENCE: Final = 0.45  # below this the detection is too weak
+
+
+def _detect_by_projection(
+    gray: np.ndarray, w: int, h: int, min_coverage: float,
+) -> CornerDetectionResult | None:
+    """Recover the slab rectangle from column/row edge-energy profiles.
+
+    Assumes a roughly axis-aligned slab (true for straight-on rack
+    photos). For each side we take the strongest Sobel-energy line
+    inside an inset band, so the four peaks bound the slab and exclude
+    the rack/frame. Confidence scales with how strongly those four
+    edges stand out against the background gradient; a flat or
+    edge-less image scores below ``_PROJ_MIN_CONFIDENCE`` and yields
+    ``None`` (→ Needs Review), preserving the safe-failure contract.
+    """
+    blurred = cv2.GaussianBlur(gray, (9, 9), 0).astype(np.float32)
+    col_energy = np.abs(cv2.Sobel(blurred, cv2.CV_32F, 1, 0, ksize=5)).sum(axis=0)
+    row_energy = np.abs(cv2.Sobel(blurred, cv2.CV_32F, 0, 1, ksize=5)).sum(axis=1)
+
+    def _peak(profile: np.ndarray, lo: int, hi: int) -> tuple[int, float]:
+        if hi <= lo:
+            return lo, 1.0
+        seg = profile[lo:hi]
+        k = int(np.argmax(seg))
+        positive = profile[profile > 0]
+        median = float(np.median(positive)) if positive.size else 1.0
+        # Contrast: how far the edge peak stands above typical gradient.
+        return lo + k, float(seg[k]) / max(median, 1e-6)
+
+    left, c_left = _peak(col_energy, int(_PROJ_BAND_MIN * w), int(_PROJ_BAND_MAX * w))
+    right, c_right = _peak(
+        col_energy, int((1 - _PROJ_BAND_MAX) * w), int((1 - _PROJ_BAND_MIN) * w))
+    top, c_top = _peak(row_energy, int(_PROJ_BAND_MIN * h), int(_PROJ_BAND_MAX * h))
+    bottom, c_bot = _peak(
+        row_energy, int((1 - _PROJ_BAND_MAX) * h), int((1 - _PROJ_BAND_MIN) * h))
+
+    if right <= left or bottom <= top:
+        return None
+
+    corners = corners_from_bbox(left, top, right - left, bottom - top)
+    coverage = _quad_area(corners) / float(w * h)
+    if coverage < min_coverage or coverage > _PROJ_MAX_COVERAGE:
+        return None
+
+    # Geometric mean of the four edge contrasts → a saturating confidence.
+    contrasts = np.clip([c_left, c_right, c_top, c_bot], 1e-3, None)
+    geo_mean = float(np.exp(np.mean(np.log(contrasts))))
+    confidence = float(1.0 - np.exp(-geo_mean / 3.0))
+    if confidence < _PROJ_MIN_CONFIDENCE:
+        return None
+
+    # The projected rectangle is axis-aligned by construction, so its
+    # rectangularity is 1.0 (opposite sides are equal). Detection
+    # certainty is carried entirely by ``confidence``.
+    return CornerDetectionResult(
+        corners=corners,
+        confidence=confidence,
+        rectangularity=1.0,
         coverage=float(coverage),
     )
 
