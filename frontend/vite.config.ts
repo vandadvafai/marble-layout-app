@@ -22,6 +22,13 @@ export default defineConfig({
       "/api": {
         target: "http://127.0.0.1:8000",
         changeOrigin: true,
+        // Large multipart uploads (Excel + 15 photos) can take a while
+        // to stream + calibrate. The http-proxy defaults are short
+        // enough that a slow batch was being cut off mid-flight, which
+        // surfaced in the UI as a generic "Load failed". Give both the
+        // socket and the upstream response a generous 10-minute window.
+        timeout: 600000,
+        proxyTimeout: 600000,
       },
     },
   },

@@ -19,11 +19,15 @@ their approved slabs.
 
 from __future__ import annotations
 
+import logging
 import shutil
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 from placement_engine.api.app_paths import ensure_dirs, resolve_app_paths
 from placement_engine.calibration import (
@@ -178,6 +182,11 @@ def process_upload(
     # Reset any prior state before writing new files.
     clear_active_upload()
 
+    timings: dict[str, int] = {}
+
+    def _ms(start: float) -> int:
+        return int((time.perf_counter() - start) * 1000)
+
     paths = resolve_app_paths()
     ensure_dirs(paths)
     projects_root = paths.root / "projects"
@@ -187,13 +196,16 @@ def process_upload(
     excel_path = project.excel / _safe_filename(excel_filename, "inventory.xlsx")
     excel_path.write_bytes(excel_bytes)
 
+    _t = time.perf_counter()
     written_images: list[Path] = []
     for original_name, payload in images:
         safe_name = _safe_filename(Path(original_name).name, "photo.jpg")
         dest = project.original_images / safe_name
         dest.write_bytes(payload)
         written_images.append(dest)
+    timings["write_images_ms"] = _ms(_t)
 
+    _t = time.perf_counter()
     try:
         result = ingest_slab_export(
             excel_path=excel_path, image_dir=project.original_images,
@@ -204,12 +216,16 @@ def process_upload(
         # project directory before re-raising so we don't leak.
         shutil.rmtree(project.root, ignore_errors=True)
         raise
+    timings["parse_and_match_ms"] = _ms(_t)
 
+    _t = time.perf_counter()
     calibration_inputs = _inputs_from_slab_records(result.records)
     calibration_records = calibrate_batch(
         calibration_inputs, project.calibrated_images,
     )
+    timings["calibrate_ms"] = _ms(_t)
 
+    _t = time.perf_counter()
     save_records(project, calibration_records)
     save_standardized_inventory(
         project, calibration_records,
@@ -218,10 +234,16 @@ def process_upload(
             "source_type": "step3_upload",
         },
     )
+    timings["write_inventory_ms"] = _ms(_t)
 
     summary = _build_summary(
         result, project.original_images, written_images,
         calibration_records,
+    )
+    summary["timings"] = timings
+    log.info(
+        "upload processed: %d rows, %d photos, timings=%s",
+        summary.get("total_rows", 0), len(written_images), timings,
     )
     meta = {
         "session_id": project.session_id,

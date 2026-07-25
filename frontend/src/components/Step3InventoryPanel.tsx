@@ -16,17 +16,50 @@ import { useRef, useState } from "react";
 
 import CalibrationPanel from "./CalibrationPanel";
 import CalibrationReviewModal from "./CalibrationReviewModal";
+import ApiErrorDetails from "./ApiErrorDetails";
 import PanelCard from "./ui/PanelCard";
 import StatusPill from "./ui/StatusPill";
 import {
-  clearUploadedInventory, fetchInventoryInfo, uploadInventory,
+  clearUploadedInventory, fetchInventoryInfo,
+  uploadInventoryWithProgress,
 } from "../lib/api";
+import type { UploadProgress } from "../lib/api";
 import type {
   CalibrationRecord, CalibrationRecordsResponse, InventoryInfo,
   InventoryPreviewRow, InventoryUploadSummary,
 } from "../lib/types";
 import { calibrationCounts, inventorySummaryDisplay } from "../lib/workflow";
 
+
+// Staged status text for the upload. The upload byte-transfer is the
+// only stage we can measure live; the server-side parse → match →
+// calibrate → write runs in one request, so we describe it as a single
+// "processing" phase (with the concrete sub-steps listed) once the bytes
+// have landed.
+function uploadStageLabel(p: UploadProgress, photoCount: number): string {
+  switch (p.stage) {
+    case "uploading":
+      return p.uploadPercent != null
+        ? `Uploading files… ${p.uploadPercent}%`
+        : "Uploading files…";
+    case "processing":
+      return photoCount > 0
+        ? "Processing on server — parsing Excel, matching photos, "
+          + "calibrating slabs, writing inventory…"
+        : "Processing on server — parsing Excel, writing inventory…";
+    case "done":
+      return "Done.";
+    case "failed":
+      return "Failed.";
+  }
+}
+
+function progressBarPercent(p: UploadProgress): number {
+  if (p.stage === "uploading") return Math.min(90, p.uploadPercent ?? 0);
+  if (p.stage === "processing") return 95;
+  if (p.stage === "done") return 100;
+  return 100;
+}
 
 interface Props {
   info: InventoryInfo | null;
@@ -64,6 +97,8 @@ export default function Step3InventoryPanel({
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadErrorObj, setUploadErrorObj] = useState<unknown>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [devOpen, setDevOpen] = useState(false);
   const [reviewingSlab, setReviewingSlab] = useState<CalibrationRecord | null>(null);
 
@@ -97,14 +132,21 @@ export default function Step3InventoryPanel({
       return;
     }
     setUploadError(null);
+    setUploadErrorObj(null);
     setUploading(true);
+    setUploadProgress({ stage: "uploading", uploadPercent: 0 });
     try {
-      const res = await uploadInventory(excelFile, imageFiles);
+      const res = await uploadInventoryWithProgress(
+        excelFile, imageFiles, setUploadProgress,
+      );
       onUploadResult(res.summary, res.excel_filename, res.image_count);
       const fresh = await fetchInventoryInfo();
       onInfoChange(fresh);
+      setUploadProgress({ stage: "done" });
     } catch (e) {
       setUploadError((e as Error).message);
+      setUploadErrorObj(e);
+      setUploadProgress({ stage: "failed" });
     } finally {
       setUploading(false);
     }
@@ -264,12 +306,32 @@ export default function Step3InventoryPanel({
             onClick={onSubmit}
             disabled={uploading || !excelFile}
           >
-            {uploading ? "Uploading…" : "Upload & parse"}
+            {uploading ? "Working…" : "Upload & parse"}
           </button>
         </div>
       </div>
+
+      {uploading && uploadProgress && (
+        <div className="step3-progress" aria-live="polite">
+          <div className="step3-progress-label">
+            {uploadStageLabel(uploadProgress, imageFiles.length)}
+          </div>
+          <div className="step3-progress-track">
+            <div
+              className="step3-progress-bar"
+              style={{ width: `${progressBarPercent(uploadProgress)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {uploadError && (
-        <div className="step3-error" role="alert">{uploadError}</div>
+        <ApiErrorDetails
+          error={uploadErrorObj ?? uploadError}
+          inventoryInfo={info}
+          calibration={calibration}
+          headline="Upload failed."
+        />
       )}
 
       {summary && (

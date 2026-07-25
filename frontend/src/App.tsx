@@ -32,6 +32,7 @@ import Step4ExportBar from "./components/Step4ExportBar";
 import ExportActionBar from "./components/ExportActionBar";
 import ExportingOverlay from "./components/ExportingOverlay";
 import HelpModal from "./components/HelpModal";
+import ApiErrorDetails from "./components/ApiErrorDetails";
 import StepperHeader from "./components/StepperHeader";
 import ValidationSummary from "./components/ValidationSummary";
 import {
@@ -95,6 +96,9 @@ export default function App() {
   const [demoId, setDemoId] = useState(INITIAL_DEMO);
   const [data, setData] = useState<DemoLayoutResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The raw error object behind ``error`` — lets ApiErrorDetails surface
+  // the endpoint / HTTP status / backend detail, not just a string.
+  const [errorObj, setErrorObj] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
 
   // Pristine state retained for "Reset edits".
@@ -330,6 +334,7 @@ export default function App() {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setErrorObj(null);
     setValidation(null);
     setValidationError(null);
     setInventoryMatch(null);
@@ -392,7 +397,11 @@ export default function App() {
           // the gated Continue button once they've chosen a plan.
         }
       })
-      .catch((e) => { if (!cancelled) setError(e.message); })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(e.message);
+        setErrorObj(e);
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
     // history.reset is stable (useCallback in useEditorHistory).
@@ -1427,13 +1436,18 @@ export default function App() {
       />
 
       {error && (
-        <div className="error">
-          <strong>API error.</strong> {error}
-          <p className="error-hint">
-            Make sure the backend is running:&nbsp;
-            <code>python scripts/run_api_server.py</code>
-          </p>
-        </div>
+        <ApiErrorDetails
+          error={errorObj ?? error}
+          inventoryInfo={inventoryInfo}
+          calibration={calibration}
+          headline="Couldn't load the plan."
+          hint={
+            <>
+              Make sure the backend is running:&nbsp;
+              <code>python scripts/run_api_server.py</code>
+            </>
+          }
+        />
       )}
 
       {/* Step 1 — Upload Plan ----------------------------------------- */}

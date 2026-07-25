@@ -24,14 +24,64 @@ import type {
 
 const BASE = "/api";
 
+/** Structured API failure. Carries the endpoint, HTTP status and the
+ *  backend's detail message so the UI can show something actionable
+ *  instead of an opaque "Load failed". ``message`` stays human-readable
+ *  so existing ``catch (e) => setError(e.message)`` sites keep working. */
+export class ApiError extends Error {
+  method: string;
+  endpoint: string;
+  status: number;
+  statusText: string;
+  detail: string;
+
+  constructor(args: {
+    method: string; endpoint: string;
+    status: number; statusText: string; detail: string;
+  }) {
+    const suffix = args.detail ? ` — ${args.detail}` : "";
+    super(
+      `${args.method} ${args.endpoint} failed: `
+      + `${args.status} ${args.statusText}${suffix}`,
+    );
+    this.name = "ApiError";
+    this.method = args.method;
+    this.endpoint = args.endpoint;
+    this.status = args.status;
+    this.statusText = args.statusText;
+    this.detail = args.detail;
+  }
+}
+
+/** Pull the backend detail out of an error response body. FastAPI wraps
+ *  HTTPException messages as ``{"detail": "..."}``; fall back to raw text. */
+async function readErrorDetail(res: Response): Promise<string> {
+  const raw = await res.text().catch(() => "");
+  if (!raw) return "";
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.detail === "string") return parsed.detail;
+    if (parsed && Array.isArray(parsed.detail)) {
+      // Pydantic validation errors → join their messages.
+      return parsed.detail
+        .map((d: { msg?: string }) => d.msg)
+        .filter(Boolean)
+        .join("; ") || raw;
+    }
+  } catch {
+    // Not JSON — return the raw text.
+  }
+  return raw;
+}
+
 async function fetchJson<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`, { method: "GET" });
   if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(
-      `GET ${path} failed: ${res.status} ${res.statusText}` +
-        (detail ? ` — ${detail}` : ""),
-    );
+    throw new ApiError({
+      method: "GET", endpoint: `${BASE}${path}`,
+      status: res.status, statusText: res.statusText,
+      detail: await readErrorDetail(res),
+    });
   }
   return (await res.json()) as T;
 }
@@ -43,11 +93,11 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(
-      `POST ${path} failed: ${res.status} ${res.statusText}` +
-        (detail ? ` — ${detail}` : ""),
-    );
+    throw new ApiError({
+      method: "POST", endpoint: `${BASE}${path}`,
+      status: res.status, statusText: res.statusText,
+      detail: await readErrorDetail(res),
+    });
   }
   return (await res.json()) as T;
 }
@@ -131,40 +181,112 @@ export function fetchInventoryInfo(): Promise<InventoryInfo> {
  * ``source_label === "uploaded"`` and the matcher uses the uploaded
  * inventory transparently.
  */
+/** Upload stages surfaced to the Step-3 panel. ``uploading`` reports the
+ *  real byte-transfer percent; ``processing`` covers the server-side
+ *  parse → match → calibrate → write that we can't stream mid-flight. */
+export type UploadStage =
+  | "uploading" | "processing" | "done" | "failed";
+
+export interface UploadProgress {
+  stage: UploadStage;
+  /** 0-100 during ``uploading``; undefined otherwise. */
+  uploadPercent?: number;
+}
+
+function parseUploadErrorDetail(raw: string): string {
+  if (!raw) return "";
+  try {
+    const body = JSON.parse(raw);
+    const d = body?.detail;
+    if (d && typeof d === "object" && typeof d.message === "string") {
+      return d.message;
+    }
+    if (typeof d === "string") return d;
+  } catch {
+    // not JSON
+  }
+  return raw;
+}
+
+/**
+ * Upload Excel + photos with real progress reporting via XHR (fetch()
+ * can't report request-upload progress). Reports the byte-transfer
+ * percent while the multipart body streams, flips to ``processing``
+ * once the server has the bytes, and throws a structured ``ApiError``
+ * on failure. Robust for larger photo batches — a slow 15-photo upload
+ * shows a moving bar instead of a frozen "Uploading…".
+ */
+export function uploadInventoryWithProgress(
+  excelFile: File, imageFiles: File[],
+  onProgress?: (p: UploadProgress) => void,
+): Promise<InventoryUploadResponse> {
+  const endpoint = `${BASE}/inventory/upload`;
+  const form = new FormData();
+  form.append("excel", excelFile, excelFile.name);
+  for (const f of imageFiles) form.append("images", f, f.name);
+
+  return new Promise<InventoryUploadResponse>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", endpoint);
+    xhr.responseType = "text";
+
+    xhr.upload.onprogress = (e) => {
+      if (!onProgress) return;
+      const pct = e.lengthComputable
+        ? Math.round((e.loaded / e.total) * 100)
+        : undefined;
+      onProgress({ stage: "uploading", uploadPercent: pct });
+    };
+    // Bytes are all sent → the server is now parsing / calibrating.
+    xhr.upload.onload = () => onProgress?.({ stage: "processing" });
+
+    xhr.onerror = () => {
+      onProgress?.({ stage: "failed" });
+      reject(new ApiError({
+        method: "POST", endpoint, status: 0,
+        statusText: "Network error",
+        detail:
+          "The upload couldn't reach the server. Check that the backend "
+          + "is running and reachable through the dev proxy.",
+      }));
+    };
+    xhr.ontimeout = () => {
+      onProgress?.({ stage: "failed" });
+      reject(new ApiError({
+        method: "POST", endpoint, status: 0, statusText: "Timeout",
+        detail: "The upload timed out before the server responded.",
+      }));
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.({ stage: "done" });
+        try {
+          resolve(JSON.parse(xhr.responseText) as InventoryUploadResponse);
+        } catch {
+          reject(new ApiError({
+            method: "POST", endpoint, status: xhr.status,
+            statusText: xhr.statusText,
+            detail: "Server returned a response that wasn't valid JSON.",
+          }));
+        }
+        return;
+      }
+      onProgress?.({ stage: "failed" });
+      reject(new ApiError({
+        method: "POST", endpoint, status: xhr.status,
+        statusText: xhr.statusText,
+        detail: parseUploadErrorDetail(xhr.responseText),
+      }));
+    };
+    xhr.send(form);
+  });
+}
+
+/** Back-compat wrapper (no progress) kept for existing call sites. */
 export async function uploadInventory(
   excelFile: File, imageFiles: File[],
 ): Promise<InventoryUploadResponse> {
-  const form = new FormData();
-  form.append("excel", excelFile, excelFile.name);
-  for (const f of imageFiles) {
-    form.append("images", f, f.name);
-  }
-  const res = await fetch(`${BASE}/inventory/upload`, {
-    method: "POST",
-    body: form,
-  });
-  if (!res.ok) {
-    // Structured errors have a JSON body like
-    // ``{"detail":{"error":"invalid_excel","message":"..."}}``.
-    // Fall back to the raw text for older / non-JSON errors.
-    let message: string | null = null;
-    try {
-      const body = await res.json();
-      const d = body?.detail;
-      if (d && typeof d === "object" && typeof d.message === "string") {
-        message = d.message;
-      } else if (typeof d === "string") {
-        message = d;
-      }
-    } catch {
-      message = await res.text().catch(() => "");
-    }
-    throw new Error(
-      message?.trim()
-      || `Upload failed: ${res.status} ${res.statusText}`,
-    );
-  }
-  return (await res.json()) as InventoryUploadResponse;
+  return uploadInventoryWithProgress(excelFile, imageFiles);
 }
 
 /** Read the active uploaded inventory (if any). Used on boot so the

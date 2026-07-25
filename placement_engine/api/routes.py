@@ -1069,6 +1069,9 @@ async def upload_inventory(
         "excel_filename": session.excel_filename,
         "image_count": session.image_count,
         "summary": session.summary,
+        # Per-stage server timing (ms) so the panel can show what took
+        # long: write_images / parse_and_match / calibrate / write_inventory.
+        "timings": session.summary.get("timings", {}),
     }
 
 
