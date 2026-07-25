@@ -4550,6 +4550,15 @@ html, body, #root {
   font-size: 11px;
   color: var(--color-muted);
 }
+.calibration-row-reason {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--color-muted);
+}
+.calibration-row-reason-rejected {
+  color: var(--color-danger, #b42318);
+}
 .calibration-row-status { flex: 0 0 auto; }
 .calibration-row-actions {
   display: flex;

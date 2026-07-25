@@ -268,11 +268,11 @@ export function calibrationImageUrl(
 /** Approve / reject a record as-is (no corner changes). Adopts the
  *  detected corners as confirmed when approving fresh. */
 export function setCalibrationStatus(
-  slabId: string, status: CalibrationStatus,
+  slabId: string, status: CalibrationStatus, reason?: string | null,
 ): Promise<{ record: CalibrationRecord }> {
   return postJson<{ record: CalibrationRecord }>(
     `/calibration/${encodeURIComponent(slabId)}/status`,
-    { status },
+    reason != null ? { status, reason } : { status },
   );
 }
 

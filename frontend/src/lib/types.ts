@@ -537,6 +537,9 @@ export interface CalibrationRecord {
   approved_by: string | null;
   warnings: string[];
   notes: string | null;
+  /** Why the slab is rejected — operator-typed on manual Reject, or
+   *  auto-filled by the pipeline (e.g. aspect mismatch). Null otherwise. */
+  rejection_reason: string | null;
 }
 
 export interface CalibrationCounts {

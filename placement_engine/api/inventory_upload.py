@@ -373,11 +373,15 @@ def update_manual_corners(
 
 def set_calibration_status(
     slab_id: str, status: CalibrationStatus,
+    *, reason: str | None = None,
 ) -> CalibrationRecord:
     """Force a calibration record into ``approved`` / ``rejected``.
 
     Used by the review UI's Approve / Reject buttons when the
-    detected corners were already correct."""
+    detected corners were already correct. When rejecting, ``reason``
+    (the operator's typed explanation) is stored on the record; any
+    prior rejection reason is cleared once the slab leaves the rejected
+    state."""
     session = get_active_upload()
     if session is None:
         raise LookupError("no active upload")
@@ -391,9 +395,17 @@ def set_calibration_status(
                 # corners, adopt the detected corners as confirmed.
                 if rec.confirmed_corners is None and rec.detected_corners is not None:
                     rec.confirmed_corners = rec.detected_corners
+                rec.rejection_reason = None
             else:
                 rec.approved_at = None
                 rec.approved_by = None
+                if status == CalibrationStatus.REJECTED:
+                    # Operator-supplied reason wins; keep any existing
+                    # (auto) reason when they don't type one.
+                    if reason:
+                        rec.rejection_reason = reason.strip()
+                else:
+                    rec.rejection_reason = None
             session.calibration_records[i] = rec
             _persist_current_session(session)
             return rec

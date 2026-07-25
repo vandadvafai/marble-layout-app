@@ -56,6 +56,34 @@ const SOURCE_LABELS: Record<SourceType, string> = {
   no_photo: "No photo",
 };
 
+// Friendly text for the pipeline warning codes so the row can explain a
+// needs_review / rejected / missing_photo state instead of showing a raw
+// enum. Unknown codes fall back to the code itself.
+const WARNING_LABELS: Record<string, string> = {
+  aspect_ratio_mismatch: "aspect ratio disagrees with the Excel size",
+  aspect_ratio_review: "aspect ratio needs a manual check",
+  low_confidence: "low corner-detection confidence",
+  low_rectangularity: "detected shape isn't rectangular enough",
+  corner_detection_failed: "automatic corner detection failed",
+  image_unreadable: "the photo file could not be read",
+  missing_photo: "no photo linked to this slab",
+};
+
+/** The human-facing reason/warning line for a row, or null when there's
+ *  nothing to explain (a clean approval). */
+function rowReason(record: CalibrationRecord): string | null {
+  if (record.calibration_status === "rejected") {
+    return record.rejection_reason ?? "Rejected (no reason recorded).";
+  }
+  if (record.calibration_status === "missing_photo") {
+    return "No photo is linked to this slab. Add one or delete the row.";
+  }
+  if (record.warnings.length > 0) {
+    return record.warnings.map((w) => WARNING_LABELS[w] ?? w).join("; ");
+  }
+  return null;
+}
+
 function blockerClauses(counts: CalibrationCounts): string[] {
   const clauses: string[] = [];
   if (counts.needs_review > 0) {
@@ -98,6 +126,21 @@ export default function CalibrationPanel({
     } finally {
       setBusySlabId(null);
     }
+  };
+
+  const runReject = (record: CalibrationRecord) => {
+    const reason = window.prompt(
+      `Reject slab "${record.slab_id}". Enter a reason (shown in the `
+      + "Rejected list):",
+      record.rejection_reason ?? "",
+    );
+    // Cancel → null → leave the record untouched. Empty string is
+    // allowed (rejects without a typed reason).
+    if (reason === null) return;
+    runAction(
+      record.slab_id,
+      () => setCalibrationStatus(record.slab_id, "rejected", reason),
+    );
   };
 
   const runDelete = async (record: CalibrationRecord) => {
@@ -170,9 +213,7 @@ export default function CalibrationPanel({
                 onApprove={() => runAction(
                   r.slab_id, () => setCalibrationStatus(r.slab_id, "approved"),
                 )}
-                onReject={() => runAction(
-                  r.slab_id, () => setCalibrationStatus(r.slab_id, "rejected"),
-                )}
+                onReject={() => runReject(r)}
                 onReview={() => onReview(r)}
                 onAddPhoto={(file) => runAction(
                   r.slab_id, () => replaceSlabImage(r.slab_id, file),
@@ -202,6 +243,7 @@ function CalibrationRow({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const hasPhoto = !!record.calibrated_image_path || !!record.original_image_path;
+  const reason = rowReason(record);
 
   return (
     <div className="calibration-row">
@@ -243,6 +285,17 @@ function CalibrationRow({
             </span>
           )}
         </div>
+        {reason && (
+          <div
+            className={
+              "calibration-row-reason"
+              + (record.calibration_status === "rejected"
+                ? " calibration-row-reason-rejected" : "")
+            }
+          >
+            {reason}
+          </div>
+        )}
       </div>
 
       <div className="calibration-row-status">

@@ -34,6 +34,7 @@ function record(
     approved_by: null,
     warnings: [],
     notes: null,
+    rejection_reason: null,
   };
 }
 

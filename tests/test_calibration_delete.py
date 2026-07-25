@@ -144,6 +144,28 @@ def test_delete_unknown_slab_is_404(active_session):
     assert r.status_code == 404
 
 
+def test_reject_stores_reason_and_clears_on_reapprove(active_session):
+    r = client.post(
+        "/api/calibration/REV/status",
+        json={"status": "rejected", "reason": "Wrong slab in the photo"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["record"]["rejection_reason"] == "Wrong slab in the photo"
+    # Re-approving clears the stored reason.
+    r2 = client.post("/api/calibration/REV/status", json={"status": "approved"})
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["record"]["rejection_reason"] is None
+
+
+def test_reject_without_reason_is_allowed(active_session):
+    r = client.post("/api/calibration/REV/status", json={"status": "rejected"})
+    assert r.status_code == 200, r.text
+    body = r.json()["record"]
+    assert body["calibration_status"] == "rejected"
+    # No reason supplied and none pre-existing → None (not an error).
+    assert body["rejection_reason"] is None
+
+
 def test_delete_without_active_session_is_404(tmp_path, monkeypatch):
     monkeypatch.setenv("AVANDAD_DATA_DIR", str(tmp_path / "empty"))
     import placement_engine.api.inventory_upload as iu

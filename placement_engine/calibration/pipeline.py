@@ -395,9 +395,16 @@ def _finalise(
     th = calibrated_image.shape[0]
     crop = CropRectangle(x=0.0, y=0.0, width=float(tw), height=float(th))
 
+    rejection_reason: str | None = None
     if bucket == "reject":
         status = CalibrationStatus.REJECTED
         warnings = warnings + ["aspect_ratio_mismatch"]
+        rejection_reason = (
+            "Auto-rejected: photographed aspect ratio "
+            f"({aspect_ratio:.3f}) disagrees with the Excel dimensions "
+            f"({excel_aspect:.3f}) by {delta * 100:.1f}% — beyond the "
+            "auto-reject tolerance. Review the corners or replace the photo."
+        )
         approved_at = None
         approved_by = None
     elif (
@@ -441,6 +448,7 @@ def _finalise(
         approved_at=approved_at,
         approved_by=approved_by,
         warnings=warnings,
+        rejection_reason=rejection_reason,
     )
 
 

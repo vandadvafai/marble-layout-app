@@ -149,6 +149,11 @@ class CalibrationRecord:
     approved_by: str | None = None
     warnings: list[str] = field(default_factory=list)
     notes: str | None = None
+    # Why this slab is rejected. Set from the operator's prompt when they
+    # click Reject, or auto-populated from the pipeline warning (e.g.
+    # aspect_ratio_mismatch) when the classifier rejects it. ``None`` for
+    # non-rejected records.
+    rejection_reason: str | None = None
 
     @property
     def is_approved(self) -> bool:
@@ -184,6 +189,7 @@ class CalibrationRecord:
             "approved_by": self.approved_by,
             "warnings": list(self.warnings),
             "notes": self.notes,
+            "rejection_reason": self.rejection_reason,
         }
 
     @classmethod
@@ -215,6 +221,7 @@ class CalibrationRecord:
             approved_by=data.get("approved_by"),
             warnings=list(data.get("warnings") or []),
             notes=data.get("notes"),
+            rejection_reason=data.get("rejection_reason"),
         )
 
 

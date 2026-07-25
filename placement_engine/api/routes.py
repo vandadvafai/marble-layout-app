@@ -1215,6 +1215,8 @@ def post_manual_corners(slab_id: str, body: ManualCornersBody) -> dict:
 
 class CalibrationStatusBody(BaseModel):
     status: str
+    # Optional operator explanation, stored on the record when rejecting.
+    reason: str | None = None
 
 
 @router.post("/api/calibration/{slab_id}/status")
@@ -1222,7 +1224,10 @@ def post_calibration_status(
     slab_id: str, body: CalibrationStatusBody,
 ) -> dict:
     """Flip a calibration record between approved / rejected /
-    needs_review. Missing_photo is set by the pipeline, not the UI."""
+    needs_review. Missing_photo is set by the pipeline, not the UI.
+
+    When ``status`` is ``rejected`` the optional ``reason`` is stored on
+    the record so the Rejected section can show why."""
     from placement_engine.api.inventory_upload import set_calibration_status
     from placement_engine.calibration import CalibrationStatus
     try:
@@ -1238,7 +1243,7 @@ def post_calibration_status(
             detail="missing_photo is set by the pipeline, not the UI",
         )
     try:
-        updated = set_calibration_status(slab_id, status)
+        updated = set_calibration_status(slab_id, status, reason=body.reason)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"record": updated.to_dict()}
