@@ -35,6 +35,7 @@ used for real-project matching or export.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,6 +77,24 @@ class ResolvedInventorySource:
         return self.path is None
 
 
+def clean_slabs_usable_count(path: Path) -> int:
+    """Number of usable (approved) slab records in a ``clean_slabs.json``.
+
+    Reads only the cheap ``record_count`` header the writer stores,
+    falling back to counting ``records``. Returns 0 for a missing or
+    unreadable file so callers can treat it as "no usable inventory".
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    count = payload.get("record_count")
+    if isinstance(count, int):
+        return count
+    records = payload.get("records")
+    return len(records) if isinstance(records, list) else 0
+
+
 def resolve_inventory_source(project_root: Path) -> ResolvedInventorySource:
     """Pick the inventory file the API should load.
 
@@ -94,11 +113,20 @@ def resolve_inventory_source(project_root: Path) -> ResolvedInventorySource:
     active = get_active_upload()
     if active is not None and active.clean_slabs_path.exists():
         candidates.append(active.clean_slabs_path)
-        return ResolvedInventorySource(
-            path=active.clean_slabs_path,
-            source_label=SOURCE_UPLOADED,
-            candidates_checked=candidates,
-        )
+        # Only treat the upload as a usable layout inventory when it has
+        # at least one approved slab. A stale/in-progress project whose
+        # clean_slabs.json is empty (e.g. every row is still
+        # missing_photo / rejected) must NOT resolve as SOURCE_UPLOADED —
+        # otherwise demo loading + matching crash trying to derive a tile
+        # size from zero slabs. The Step-3 calibration session itself
+        # stays reachable via get_active_upload(), so the operator can
+        # still add photos or fix rows; it just isn't a layout source yet.
+        if clean_slabs_usable_count(active.clean_slabs_path) > 0:
+            return ResolvedInventorySource(
+                path=active.clean_slabs_path,
+                source_label=SOURCE_UPLOADED,
+                candidates_checked=candidates,
+            )
 
     # Step 2: environment override.
     env_raw: str | None = None

@@ -376,32 +376,20 @@ export default function App() {
           if (saved.advancedManufacturingPolicy) {
             setAdvancedPolicy(saved.advancedManufacturingPolicy);
           }
-          // Resume on whatever step was last active — but only when
-          // it's still reachable given the current state. If the
-          // user finalized last time but the snapshot didn't load,
-          // we'd land on Step 4 with no pieces, which is broken.
-          if (saved.currentStep) {
-            const wantedStep = saved.currentStep;
-            const hasFinal = saved.finalization != null;
-            if (
-              wantedStep === 1 ||
-              wantedStep === 2 ||
-              (wantedStep === 3 && hasFinal) ||
-              (wantedStep === 4 && hasFinal)
-            ) {
-              setCurrentStep(wantedStep);
-            } else {
-              setCurrentStep(2);
-            }
-          } else {
-            setCurrentStep(2);
-          }
+          // NOTE (stabilization): we deliberately do NOT restore the
+          // saved ``currentStep`` here. A fresh page load / reload must
+          // always land on Step 1 (see requirement #1) — the saved
+          // pieces + finalization + assignments are still restored above
+          // so the operator's work isn't lost, but navigation is an
+          // explicit user action (the Step 1 "Continue" button, gated
+          // on a loaded plan). This effect only loads/restores DATA; it
+          // never moves the wizard.
         } else {
           history.reset({ pieces: res.layout.pieces, plan: seedPlan });
           setLastSavedAt(null);
-          // Brand-new demo → start on Step 2 (the demo seed IS the
-          // loaded plan; no upload needed).
-          setCurrentStep(2);
+          // Brand-new demo load: leave the wizard on its current step.
+          // On first load that is Step 1; the operator advances via
+          // the gated Continue button once they've chosen a plan.
         }
       })
       .catch((e) => { if (!cancelled) setError(e.message); })

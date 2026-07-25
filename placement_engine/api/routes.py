@@ -198,9 +198,21 @@ def get_demo_layout(demo_id: str) -> dict:
     using_uploaded = (not source.is_empty) and source.path is not None
     _ = SOURCE_UPLOADED  # kept imported for the source-label vocabulary
     geometry_source = str(meta.get("geometry_source", GEOMETRY_DEMO_FIXED))
+    # Signalled to the frontend when a resolved upload turned out to have
+    # no usable slabs, so we silently fell back to the sample plan rather
+    # than 500. The resolver already screens most empty uploads out; this
+    # is the belt-and-suspenders guard the demo path must never skip.
+    uploaded_inventory_empty = False
     if using_uploaded:
         active_inv = load_inventory(source.path)
-        summary = compute_inventory_dimension_summary(active_inv.slabs)
+        try:
+            summary = compute_inventory_dimension_summary(active_inv.slabs)
+        except ValueError:
+            # 0 usable slabs — treat as "no usable inventory yet" and
+            # fall through to the deterministic sample plan below.
+            using_uploaded = False
+            uploaded_inventory_empty = True
+    if using_uploaded:
         tile_w = float(summary.median_width_mm)
         tile_h = float(summary.median_height_mm)
         fingerprint = inventory_fingerprint(active_inv.slabs)
@@ -255,6 +267,10 @@ def get_demo_layout(demo_id: str) -> dict:
         "geometry_source": geometry_source,
         "working_slab_mm": {"width": tile_w, "height": tile_h},
         "inventory_fingerprint": fingerprint,
+        # True when an active upload existed but had no usable slabs, so
+        # the demo silently used the sample plan. The frontend surfaces
+        # this as a friendly notice instead of a mysterious "demo" source.
+        "uploaded_inventory_empty": uploaded_inventory_empty,
     }
     if plan is not None:
         response["plan"] = serialize_plan_for_editor(plan)
