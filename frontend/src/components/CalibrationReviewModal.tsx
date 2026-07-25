@@ -227,6 +227,12 @@ export default function CalibrationReviewModal({
           <div className="calibration-modal-panes">
             <div className="calibration-modal-pane">
               <div className="calibration-modal-pane-label">Original</div>
+              <p className="calibration-modal-hint">
+                Drag the four corner handles onto the true slab edges.
+                Releasing a corner regenerates the calibrated preview and
+                approves the slab. Rotate / zoom don't affect the saved
+                coordinates.
+              </p>
               <div className="calibration-modal-image-scroll">
                 {hasOriginal ? (
                   <div

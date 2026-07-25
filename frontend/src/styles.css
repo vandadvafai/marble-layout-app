@@ -4706,6 +4706,12 @@ html, body, #root {
   color: var(--color-muted);
   margin-bottom: 6px;
 }
+.calibration-modal-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-muted);
+  margin: 0 0 8px;
+}
 .calibration-modal-image-scroll {
   position: relative;
   height: 380px;
