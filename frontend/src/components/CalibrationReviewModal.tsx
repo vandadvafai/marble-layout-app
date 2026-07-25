@@ -156,6 +156,10 @@ export default function CalibrationReviewModal({
         record.slab_id, "approved",
       );
       onRecordChange(updated);
+      // Approval succeeded — close the modal so the operator gets clear
+      // confirmation. They can reopen Review later to re-adjust. On
+      // failure we fall through to the catch and keep the modal open.
+      onClose();
     } catch (e) {
       setError((e as Error).message);
     } finally {

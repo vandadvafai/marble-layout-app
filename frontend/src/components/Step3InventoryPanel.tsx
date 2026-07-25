@@ -109,6 +109,26 @@ export default function Step3InventoryPanel({
     });
   };
 
+  // True once the operator has parsed the CURRENTLY-selected batch, so
+  // the summary / calibration on screen belong to it. A summary present
+  // while this is false is a restored / prior-session upload.
+  const [uploadedThisSession, setUploadedThisSession] = useState(false);
+
+  // Picking a new Excel/photo batch invalidates any summary or
+  // calibration still on screen from a previous upload or a restored
+  // session — until this new batch is actually parsed, Step 3 must show
+  // only "selected files · ready to upload", never stale validated rows.
+  const onSelectNewBatch = () => {
+    if (uploadSummary || (calibration && calibration.active)) {
+      onUploadResult(null, null, 0);
+      onCalibrationChange({
+        active: false, records: [],
+        counts: { approved: 0, needs_review: 0, missing_photo: 0, rejected: 0 },
+      });
+    }
+    setUploadedThisSession(false);
+  };
+
   const summary = uploadSummary;
   const excelName = uploadExcelName;
   const imageCount = uploadImageCount;
@@ -142,6 +162,7 @@ export default function Step3InventoryPanel({
       onUploadResult(res.summary, res.excel_filename, res.image_count);
       const fresh = await fetchInventoryInfo();
       onInfoChange(fresh);
+      setUploadedThisSession(true);
       setUploadProgress({ stage: "done" });
     } catch (e) {
       setUploadError((e as Error).message);
@@ -203,7 +224,11 @@ export default function Step3InventoryPanel({
               type="file"
               accept=".xlsx,.xls"
               className="step3-hidden-input"
-              onChange={(e) => setExcelFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                const f = e.target.files?.[0] ?? null;
+                setExcelFile(f);
+                if (f) onSelectNewBatch();
+              }}
             />
             <button
               type="button"
@@ -250,7 +275,11 @@ export default function Step3InventoryPanel({
               accept="image/*"
               multiple
               className="step3-hidden-input"
-              onChange={(e) => setImageFiles(Array.from(e.target.files ?? []))}
+              onChange={(e) => {
+                const fs = Array.from(e.target.files ?? []);
+                setImageFiles(fs);
+                if (fs.length) onSelectNewBatch();
+              }}
             />
             <button
               type="button"
@@ -339,11 +368,19 @@ export default function Step3InventoryPanel({
           title="Inventory summary"
           icon={<DocGlyph />}
           headerAction={
-            displayValidSlabs > 0
-              ? <StatusPill tone="green">validated</StatusPill>
-              : <StatusPill tone="red">no valid slabs</StatusPill>
+            !uploadedThisSession
+              ? <StatusPill tone="amber">restored upload</StatusPill>
+              : displayValidSlabs > 0
+                ? <StatusPill tone="green">validated</StatusPill>
+                : <StatusPill tone="red">no valid slabs</StatusPill>
           }
         >
+          {!uploadedThisSession && (
+            <p className="step3-restored-note">
+              Showing a previously uploaded batch restored from this
+              session. Choose a new Excel file or photos above to replace it.
+            </p>
+          )}
           <div className="step3-summary">
             {excelName && (
               <div className="step3-summary-source">

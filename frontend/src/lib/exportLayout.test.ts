@@ -11,6 +11,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  buildClientExportSvg,
   collectSlabImageEntries,
   DEFAULT_MANUFACTURING_POLICY,
   exportClientPng,
@@ -122,6 +123,54 @@ const MATCH = {
 // ---------------------------------------------------------------------------
 // collectSlabImageEntries — pure enumeration.
 // ---------------------------------------------------------------------------
+
+describe("buildClientExportSvg — floor clipping", () => {
+  // Floor is a 2000 x 1000 rectangle; the piece overhangs to y=2000.
+  const clipLayout: Layout = {
+    ...SQUARE_LAYOUT,
+    target: {
+      ...SQUARE_LAYOUT.target,
+      bbox: [0, 0, 2000, 1000],
+      boundary: [[0, 0], [2000, 0], [2000, 1000], [0, 1000]],
+      holes: [[[400, 400], [600, 400], [600, 600], [400, 600]]],
+    },
+  };
+  const overhang = piece("p1", 0, 0); // polygon 0,0 → 1000,1000 (past floor top? no)
+  // Make it genuinely overhang the 1000-tall floor.
+  overhang.polygon = [[0, 0], [1000, 0], [1000, 2000], [0, 2000], [0, 0]];
+  overhang.bounding_width_mm = 1000;
+  overhang.bounding_height_mm = 2000;
+  const entries = [
+    { piece_id: "p1", slab_id: "slab-a", rotated: false,
+      image_url: "u" },
+  ];
+  const dataUrls = { "slab-a": "data:image/png;base64,AAAA" };
+
+  const { svg } = buildClientExportSvg(
+    clipLayout, [overhang], entries, dataUrls, "Six slab test grid",
+  );
+
+  test("defines a floor clip path from the boundary + holes", () => {
+    expect(svg).toContain('<clipPath id="floor-clip"');
+    // Boundary corners appear in the clip path.
+    expect(svg).toMatch(/M 0 0 L 2000 0 L 2000 1000 L 0 1000 Z/);
+    // The hole ring is subtracted (evenodd).
+    expect(svg).toContain('clip-rule="evenodd"');
+    expect(svg).toContain("M 400 400");
+  });
+
+  test("wraps the slab-fill pieces in the floor clip group", () => {
+    expect(svg).toContain('clip-path="url(#floor-clip)"');
+    // The piece polygon (which overhangs to y=2000) is inside the
+    // clipped group, so no texture renders outside the 1000-tall floor.
+    const clipIdx = svg.indexOf('clip-path="url(#floor-clip)"');
+    // The pattern-FILLED polygon (fill reference, not the <defs> id)
+    // sits after the clip group opens, so its texture is clipped.
+    const fillIdx = svg.indexOf('fill="url(#slab-pat-p_p1)"');
+    expect(clipIdx).toBeGreaterThan(-1);
+    expect(fillIdx).toBeGreaterThan(clipIdx);
+  });
+});
 
 describe("collectSlabImageEntries", () => {
   test("emits one entry per assigned piece with an image", () => {

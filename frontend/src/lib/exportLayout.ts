@@ -315,7 +315,7 @@ function assignedCandidate(
  *    * Adds a white margin around the drawing and a title band
  *      above it with the project name.
  */
-function buildClientExportSvg(
+export function buildClientExportSvg(
   layout: Layout, pieces: Piece[],
   entries: readonly SlabImageEntry[],
   slabDataUrls: Readonly<Record<string, string>>,
@@ -330,9 +330,21 @@ function buildClientExportSvg(
 
   const boundaryPts = layout.target.boundary
     .map(([x, y]) => `${x},${y}`).join(" ");
-  const holes = (layout.target.holes ?? []).map((h) =>
+  const holeRings = layout.target.holes ?? [];
+  const holes = holeRings.map((h) =>
     h.map(([x, y]) => `${x},${y}`).join(" "),
   );
+
+  // Clip path = floor boundary minus holes. Applied to the piece-fill
+  // group so slab texture is only ever drawn where the floorplan
+  // actually exists — nothing bleeds past the boundary or into a
+  // cutout, even when a piece polygon overhangs the floor edge.
+  // ``evenodd`` makes the inner hole rings subtract from the region.
+  const ringToPath = (ring: readonly [number, number][] | number[][]): string =>
+    "M " + (ring as number[][]).map(([x, y]) => `${x} ${y}`).join(" L ") + " Z";
+  const floorClipPath =
+    ringToPath(layout.target.boundary)
+    + holeRings.map((h) => " " + ringToPath(h)).join("");
 
   // Every entry MUST have a baked-in data URL — the pipeline that
   // called us already verified this. Any missing slab is a
@@ -428,10 +440,16 @@ function buildClientExportSvg(
       <rect x="0" y="0" width="${outerW}" height="${outerH}" fill="#ffffff"/>
       <text x="${PNG_PADDING_PX}" y="${titleY}" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="30" font-weight="700" fill="#111827">${title}</text>
       <text x="${PNG_PADDING_PX}" y="${subtitleY}" font-family="'Inter', -apple-system, 'Segoe UI', sans-serif" font-size="14" fill="#6b7280">${subtitle}</text>
-      <defs>${patterns}</defs>
+      <defs>${patterns}
+        <clipPath id="floor-clip" clipPathUnits="userSpaceOnUse">
+          <path d="${floorClipPath}" clip-rule="evenodd"/>
+        </clipPath>
+      </defs>
       <g transform="translate(${drawX} ${drawY + drawH}) scale(${scale} ${-scale}) translate(${-bbox.x} ${-bbox.y})">
+        <g clip-path="url(#floor-clip)">
+          ${piecePolys}
+        </g>
         ${holesXml}
-        ${piecePolys}
         ${boundaryXml}
       </g>
     </svg>`;

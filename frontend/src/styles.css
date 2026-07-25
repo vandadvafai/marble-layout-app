@@ -4369,6 +4369,16 @@ html, body, #root {
   color: var(--color-danger, #b42318);
 }
 
+.step3-restored-note {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #92400e;
+  background: var(--color-amber-soft, #fef3c7);
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+}
+
 /* Inventory summary inside Step 3 */
 .step3-summary { display: flex; flex-direction: column; gap: var(--space-3); }
 .step3-summary-source {

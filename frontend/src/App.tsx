@@ -795,6 +795,9 @@ export default function App() {
     setUploadSummary(null);
     setUploadExcelName(null);
     setUploadImageCount(0);
+    // Clear the Step-3 calibration display too so "Start new project"
+    // leaves no stale validated/calibrated records behind.
+    setCalibration(null);
     setCurrentStep(1);
     setLastSavedAt(null);
     if (data) clearSavedState(data.demo_id);
