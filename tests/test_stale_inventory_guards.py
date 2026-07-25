@@ -96,7 +96,9 @@ def test_zero_approved_upload_does_not_resolve_as_uploaded(
     assert src.is_empty
 
 
-@pytest.mark.parametrize("demo_id", ["l_shape", "rectangle", "six_slab_grid"])
+@pytest.mark.parametrize(
+    "demo_id", ["l_shape", "apartment", "rectangle", "six_slab_grid"],
+)
 def test_demo_loads_despite_stale_empty_upload(
     tmp_path, monkeypatch, _cleanup, demo_id,
 ):
