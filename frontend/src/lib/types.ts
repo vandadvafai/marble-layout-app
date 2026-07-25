@@ -103,6 +103,9 @@ export interface DemoLayoutResponse {
   geometry_source?: string;
   /** Working slab (mm) the layout was generated at. */
   working_slab_mm?: { width: number; height: number };
+  /** True when an active upload existed but had no usable slabs, so the
+   *  layout silently fell back to the sample plan. */
+  uploaded_inventory_empty?: boolean;
   /** Fingerprint of the inventory the layout was generated from. */
   inventory_fingerprint?: string;
 }

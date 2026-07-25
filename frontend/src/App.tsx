@@ -27,6 +27,7 @@ import PiecesSummaryCard from "./components/PiecesSummaryCard";
 import PropertiesPanel from "./components/PropertiesPanel";
 import SelectionProperties from "./components/SelectionProperties";
 import Step1PlanPanel from "./components/Step1PlanPanel";
+import SlabSizeSourcePanel from "./components/SlabSizeSourcePanel";
 import Step3InventoryPanel from "./components/Step3InventoryPanel";
 import Step4ExportBar from "./components/Step4ExportBar";
 import ExportActionBar from "./components/ExportActionBar";
@@ -1480,6 +1481,27 @@ export default function App() {
               canRedo={history.canRedo}
               onUndo={history.undo}
               onRedo={history.redo}
+            />
+            <SlabSizeSourcePanel
+              workingSlabMm={
+                tileChoice
+                  ? { width: tileChoice.tile_width_mm,
+                      height: tileChoice.tile_height_mm }
+                  : data.working_slab_mm ?? null
+              }
+              layoutSource={data.layout_source}
+              tileBasis={tileChoice?.basis ?? null}
+              excelName={uploadExcelName}
+              inventoryStats={inventoryInfo?.stats ?? null}
+              hasUploadedInventory={
+                inventoryInfo?.source_label === "uploaded"
+                || inventoryInfo?.source_label === "env_override"
+              }
+              busy={regenerating}
+              onApplyManual={(w, h) => onRegenerateLayout({
+                tile_width_mm: w, tile_height_mm: h,
+              })}
+              onUseExcelMedian={() => onRegenerateLayout()}
             />
             <div className="canvas-and-panel">
               <LayoutCanvas

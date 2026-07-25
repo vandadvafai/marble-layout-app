@@ -4310,6 +4310,65 @@ html, body, #root {
   transition: width 0.2s ease;
 }
 
+/* Step-2 slab-size source card */
+.slab-size-source { display: flex; flex-direction: column; gap: 10px; }
+.slab-size-source-current {
+  font-size: 14px;
+  font-weight: 600;
+}
+.slab-size-source-warning {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #92400e;
+  background: var(--color-amber-soft, #fef3c7);
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+}
+.slab-size-source-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.slab-size-source-manual {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.slab-size-source-manual label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.slab-size-source-manual input {
+  width: 74px;
+  padding: 4px 6px;
+  font-size: 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+}
+.slab-size-source-unit { font-size: 12px; color: var(--color-muted); }
+.slab-size-source-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+.slab-size-source-btn:hover { background: var(--color-surface-2); }
+.slab-size-source-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.slab-size-source-error {
+  font-size: 12px;
+  color: var(--color-danger, #b42318);
+}
+
 /* Inventory summary inside Step 3 */
 .step3-summary { display: flex; flex-direction: column; gap: var(--space-3); }
 .step3-summary-source {
