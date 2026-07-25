@@ -1,0 +1,52 @@
+{
+  "target_id": "demo_six_slab_grid",
+  "matching_mode": "none",
+  "min_piece_width_mm": 100,
+  "min_piece_height_mm": 100,
+  "small_piece_threshold_mm": 300,
+  "spaces": [
+    {
+      "space_id": "S1",
+      "name": "S1",
+      "polygon": [[0, 1600], [1000, 1600], [1000, 3200], [0, 3200]],
+      "visibility": "high"
+    },
+    {
+      "space_id": "S2",
+      "name": "S2",
+      "polygon": [[1000, 1600], [2000, 1600], [2000, 3200], [1000, 3200]],
+      "visibility": "high"
+    },
+    {
+      "space_id": "S3",
+      "name": "S3",
+      "polygon": [[2000, 1600], [3000, 1600], [3000, 3200], [2000, 3200]],
+      "visibility": "high"
+    },
+    {
+      "space_id": "S4",
+      "name": "S4",
+      "polygon": [[0, 0], [1000, 0], [1000, 1600], [0, 1600]],
+      "visibility": "high"
+    },
+    {
+      "space_id": "S5",
+      "name": "S5",
+      "polygon": [[1000, 0], [2000, 0], [2000, 1600], [1000, 1600]],
+      "visibility": "high"
+    },
+    {
+      "space_id": "S6",
+      "name": "S6",
+      "polygon": [[2000, 0], [3000, 0], [3000, 1600], [2000, 1600]],
+      "visibility": "high"
+    }
+  ],
+  "doorways": [],
+  "columns": [],
+  "notes": [
+    "QA test grid: 3000 x 3200 mm rectangle split into 6 equal zones (3 cols x 2 rows).",
+    "Each zone is 1000 x 1600 mm, labelled S1-S6 (top row S1-S3, bottom row S4-S6).",
+    "No holes, doorways or columns. Useful for testing a batch of ~6 slab photos."
+  ]
+}

@@ -112,6 +112,15 @@ DEMOS: dict[str, dict[str, str | Path]] = {
         "plan": PROJECT_ROOT / "examples/architectural/demo_rectangle_floor.json",
         "geometry_source": GEOMETRY_DEMO_FIXED,
     },
+    "six_slab_grid": {
+        "label": "Six slab test grid",
+        "dxf": PROJECT_ROOT / "examples/cad_inputs/demo/demo_six_slab_grid.dxf",
+        "plan": PROJECT_ROOT / "examples/architectural/demo_six_slab_grid.json",
+        # Fixed rectangular QA floor (3000×3200 mm, 6 labelled zones). A
+        # plain demo_fixed geometry: regeneration re-tiles pieces inside
+        # the unchanged boundary, same as the other rectangular demos.
+        "geometry_source": GEOMETRY_DEMO_FIXED,
+    },
 }
 
 
