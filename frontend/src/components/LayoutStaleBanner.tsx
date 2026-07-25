@@ -10,6 +10,9 @@ interface Props {
   onRegenerate: () => void;
   onKeep: () => void;
   busy?: boolean;
+  /** 'demo_generated' floors may resize; every other source has an
+   *  immutable boundary — the wording must reflect that. */
+  geometrySource?: string;
 }
 
 function cm(d: { width: number; height: number } | null): string {
@@ -19,23 +22,31 @@ function cm(d: { width: number; height: number } | null): string {
 }
 
 export default function LayoutStaleBanner({
-  result, onRegenerate, onKeep, busy,
+  result, onRegenerate, onKeep, busy, geometrySource,
 }: Props) {
+  const isDemoGenerated = geometrySource === "demo_generated";
+  // For real / fixed floors regeneration ONLY rebuilds seams + pieces
+  // inside the unchanged boundary — never resizes the floor (Part 8).
+  const note = isDemoGenerated
+    ? "Regenerate the demo layout to match the uploaded slabs before assignment."
+    : "The original floor boundary and dimensions will remain unchanged. "
+      + "Regeneration will only recalculate seams and piece sizes using the "
+      + "new usable slab inventory.";
+  const regenLabel = isDemoGenerated ? "Regenerate demo layout" : "Regenerate pieces";
+  const keepLabel = isDemoGenerated ? "Keep existing layout" : "Keep existing pieces";
   return (
     <div className="layout-stale-banner" role="alert">
       <div className="layout-stale-head">
-        <strong>Inventory changed.</strong> This layout was generated using
-        a different working slab size.
+        <strong>Inventory changed.</strong> The current piece layout was
+        generated for a different slab inventory.
       </div>
       <div className="layout-stale-dims">
-        <span>Current layout: <strong>{cm(result.oldWorkingSlabMm)}</strong></span>
+        <span>Current pieces sized for: <strong>{cm(result.oldWorkingSlabMm)}</strong></span>
         <span>
           Uploaded usable median: <strong>{cm(result.newMedianMm)}</strong>
         </span>
       </div>
-      <div className="layout-stale-note">
-        Regenerate the layout to match the uploaded slabs before assignment.
-      </div>
+      <div className="layout-stale-note">{note}</div>
       <div className="layout-stale-actions">
         <button
           type="button"
@@ -43,7 +54,7 @@ export default function LayoutStaleBanner({
           onClick={onRegenerate}
           disabled={busy}
         >
-          {busy ? "Regenerating…" : "Regenerate layout"}
+          {busy ? "Regenerating…" : regenLabel}
         </button>
         <button
           type="button"
@@ -52,7 +63,7 @@ export default function LayoutStaleBanner({
           disabled={busy}
           title="Advanced: keep the existing pieces. Some may not fit — fit validation is unchanged."
         >
-          Keep existing layout
+          {keepLabel}
         </button>
       </div>
     </div>

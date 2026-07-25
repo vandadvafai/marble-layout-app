@@ -128,3 +128,86 @@ def test_no_inventory_falls_back_to_demo(monkeypatch):
     monkeypatch.delenv("STONELAYOUT_INVENTORY_PATH", raising=False)
     body = client.get("/api/demo-layouts/l_shape").json()
     assert body["layout_source"] == "demo"
+
+
+# ---------------------------------------------------------------------------
+# Immutable-floor rule (spec Part 1/2): only demo_generated geometry may
+# resize; a fixed DXF boundary is preserved exactly through regeneration.
+# ---------------------------------------------------------------------------
+
+
+def _shoelace_area(boundary):
+    a = 0.0
+    n = len(boundary)
+    for i in range(n):
+        x0, y0 = boundary[i]
+        x1, y1 = boundary[(i + 1) % n]
+        a += x0 * y1 - x1 * y0
+    return abs(a) / 2.0
+
+
+def _geom_signature(layout):
+    t = layout["target"]
+    boundary = [tuple(p) for p in t["boundary"]]
+    return (
+        boundary,
+        tuple(t["bbox"]),
+        [[tuple(p) for p in h] for h in t.get("holes", [])],
+        round(_shoelace_area(boundary), 3),
+    )
+
+
+def test_fixed_dxf_boundary_is_immutable_through_regeneration(pinned_inventory):
+    # rectangle demo = demo_fixed → boundary must NOT change.
+    before = client.get("/api/demo-layouts/rectangle").json()
+    assert before["geometry_source"] == "demo_fixed"
+    sig_before = _geom_signature(before["layout"])
+
+    regen = client.post("/api/demo-layouts/rectangle/regenerate", json={}).json()
+    sig_after = _geom_signature(regen["layout"])
+
+    # Boundary vertices, bbox, holes AND area are all identical.
+    assert sig_before[0] == sig_after[0], "boundary vertices changed"
+    assert sig_before[1] == sig_after[1], "bbox changed"
+    assert sig_before[2] == sig_after[2], "holes changed"
+    assert sig_before[3] == sig_after[3], "area changed"
+
+
+def test_fixed_dxf_pieces_may_change_but_floor_does_not(pinned_inventory):
+    before = client.get("/api/demo-layouts/rectangle").json()
+    regen = client.post("/api/demo-layouts/rectangle/regenerate", json={}).json()
+    # Only the internal subdivision (pieces) may differ; the working
+    # slab is inventory-driven but the floor bbox is untouched.
+    assert before["layout"]["target"]["bbox"] == regen["layout"]["target"]["bbox"]
+    # pieces exist in both (subdivision happened inside the same floor).
+    assert len(regen["layout"]["pieces"]) > 0
+
+
+def test_demo_generated_l_shape_may_resize_its_boundary(pinned_inventory):
+    # l_shape = demo_generated → allowed to adapt its outer dims to the
+    # usable median (bbox differs from the bundled DXF's bbox).
+    body = client.get("/api/demo-layouts/l_shape").json()
+    assert body["geometry_source"] == "demo_generated"
+    # 5 cols × usable median width = 5 × 1560 = 7800 wide.
+    assert round(body["layout"]["target"]["bbox"][2]) == 7800
+
+
+# ---------------------------------------------------------------------------
+# Project isolation (spec Part 6/7 item 10): a new/cleared project must
+# not inherit the previous project's calibration records or photos.
+# ---------------------------------------------------------------------------
+
+
+def test_new_project_starts_empty(tmp_path, monkeypatch):
+    from placement_engine.api.inventory_upload import clear_active_upload
+    # Point the data dir at an empty tmp so no prior project rehydrates.
+    monkeypatch.setenv("AVANDAD_DATA_DIR", str(tmp_path / "empty_data"))
+    monkeypatch.delenv("AVANDAD_INVENTORY_PATH", raising=False)
+    monkeypatch.delenv("STONELAYOUT_INVENTORY_PATH", raising=False)
+    clear_active_upload()
+
+    current = client.get("/api/inventory/current").json()
+    assert current["active"] is False
+    records = client.get("/api/calibration/records").json()
+    # No calibration data leaks into a fresh project.
+    assert records.get("records", []) == []

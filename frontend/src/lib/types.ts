@@ -97,6 +97,10 @@ export interface DemoLayoutResponse {
   plan?: Plan;
   /** 'uploaded_inventory' | 'demo' — how the working slab was derived. */
   layout_source?: string;
+  /** 'demo_generated' | 'demo_fixed' | 'uploaded_dxf' | 'manual'.
+   *  Only 'demo_generated' floors may resize their boundary during
+   *  regeneration; every other source has an immutable floor. */
+  geometry_source?: string;
   /** Working slab (mm) the layout was generated at. */
   working_slab_mm?: { width: number; height: number };
   /** Fingerprint of the inventory the layout was generated from. */
@@ -391,6 +395,7 @@ export interface RegenerateLayoutResponse {
   };
   inventory_source_label: string;
   layout_source?: string;
+  geometry_source?: string;
   working_slab_mm?: { width: number; height: number };
   inventory_fingerprint?: string;
 }

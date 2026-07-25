@@ -80,21 +80,37 @@ SAMPLE_INVENTORY_PATH = PROJECT_ROOT / "examples/demo/clean_slabs.json"
 
 # Demo registry. Keyed by the URL slug the frontend uses. ``label``
 # is the human-readable name the picker shows.
+# ``geometry_source`` gates whether inventory-driven regeneration may
+# change a floor's OUTER dimensions. Only ``demo_generated`` (the
+# bespoke 6+4 L-shape test fixture) is allowed to resize its boundary
+# to the usable median. Every other source — ``demo_fixed`` (a fixed
+# demo DXF), and the future ``uploaded_dxf`` / ``manual`` — has an
+# IMMUTABLE boundary: regeneration only re-tiles seams/pieces inside
+# the unchanged floor. This is the production-safety rule: a real
+# customer DXF must never be stretched/scaled to suit the inventory.
+GEOMETRY_DEMO_GENERATED = "demo_generated"
+GEOMETRY_DEMO_FIXED = "demo_fixed"
+GEOMETRY_UPLOADED_DXF = "uploaded_dxf"
+GEOMETRY_MANUAL = "manual"
+
 DEMOS: dict[str, dict[str, str | Path]] = {
     "l_shape": {
         "label": "L-shape floor",
         "dxf": PROJECT_ROOT / "examples/cad_inputs/demo/demo_l_shape_floor.dxf",
         "plan": PROJECT_ROOT / "examples/architectural/demo_l_shape_floor.json",
+        "geometry_source": GEOMETRY_DEMO_GENERATED,
     },
     "apartment": {
         "label": "Irregular apartment floor",
         "dxf": PROJECT_ROOT / "examples/cad_inputs/demo/demo_irregular_apartment_floor.dxf",
         "plan": PROJECT_ROOT / "examples/architectural/demo_irregular_apartment_floor.json",
+        "geometry_source": GEOMETRY_DEMO_FIXED,
     },
     "rectangle": {
         "label": "Rectangle floor",
         "dxf": PROJECT_ROOT / "examples/cad_inputs/demo/demo_rectangle_floor.dxf",
         "plan": PROJECT_ROOT / "examples/architectural/demo_rectangle_floor.json",
+        "geometry_source": GEOMETRY_DEMO_FIXED,
     },
 }
 
@@ -172,6 +188,7 @@ def get_demo_layout(demo_id: str) -> dict:
     # (``is_empty``) falls back to the bundled sample plan.
     using_uploaded = (not source.is_empty) and source.path is not None
     _ = SOURCE_UPLOADED  # kept imported for the source-label vocabulary
+    geometry_source = str(meta.get("geometry_source", GEOMETRY_DEMO_FIXED))
     if using_uploaded:
         active_inv = load_inventory(source.path)
         summary = compute_inventory_dimension_summary(active_inv.slabs)
@@ -179,10 +196,15 @@ def get_demo_layout(demo_id: str) -> dict:
         tile_h = float(summary.median_height_mm)
         fingerprint = inventory_fingerprint(active_inv.slabs)
         layout_source = "uploaded_inventory"
-        if demo_id == "l_shape":
-            # Canonical 6+4 L-shape, sized to the uploaded usable median.
+        if geometry_source == GEOMETRY_DEMO_GENERATED:
+            # ONLY the bespoke demo fixture may resize its boundary to
+            # the usable median (the 6+4 L-shape). Every real/fixed
+            # geometry keeps its immutable boundary below.
             layout = generate_l_shape_6_4(tile_w, tile_h)
         else:
+            # Immutable floor: re-tile seams/pieces INSIDE the fixed
+            # boundary at the usable median — the boundary, bbox, area,
+            # vertices and cutouts are never changed.
             layout = generate_tile_layout_from_inventory(
                 geometry, active_inv.slabs,
                 source_inventory_path=str(source.path),
@@ -221,6 +243,7 @@ def get_demo_layout(demo_id: str) -> dict:
         "layout": serialize_layout_for_editor(layout),
         # Part 3/4 metadata: lets the frontend persist + detect staleness.
         "layout_source": layout_source,
+        "geometry_source": geometry_source,
         "working_slab_mm": {"width": tile_w, "height": tile_h},
         "inventory_fingerprint": fingerprint,
     }
@@ -311,7 +334,10 @@ def regenerate_demo_layout(
     )
     from placement_engine.layout.l_shape import generate_l_shape_6_4
 
-    is_l_shape = demo_id == "l_shape"
+    # Only the demo-generated fixture may resize its boundary; every
+    # fixed/real geometry is re-tiled INSIDE its immutable boundary.
+    geometry_source = str(meta.get("geometry_source", GEOMETRY_DEMO_FIXED))
+    is_resizable_demo = geometry_source == GEOMETRY_DEMO_GENERATED
     tw = body.tile_width_mm
     th = body.tile_height_mm
     if tw is not None and th is not None:
@@ -325,7 +351,7 @@ def regenerate_demo_layout(
             )
         # The L-shape keeps its 6+4 structure at any working-slab size.
         layout = (
-            generate_l_shape_6_4(float(tw), float(th)) if is_l_shape
+            generate_l_shape_6_4(float(tw), float(th)) if is_resizable_demo
             else generate_tile_layout(
                 geometry, tile_width_mm=float(tw), tile_height_mm=float(th),
             )
@@ -350,7 +376,7 @@ def regenerate_demo_layout(
                     "tile_height_mm."
                 ),
             )
-        if is_l_shape:
+        if is_resizable_demo:
             summary = compute_inventory_dimension_summary(inventory.slabs)
             layout = generate_l_shape_6_4(
                 float(summary.median_width_mm),
@@ -386,6 +412,7 @@ def regenerate_demo_layout(
         "tile_choice": chosen,
         "inventory_source_label": source.source_label,
         "layout_source": layout_source,
+        "geometry_source": geometry_source,
         "working_slab_mm": {
             "width": chosen["tile_width_mm"],
             "height": chosen["tile_height_mm"],

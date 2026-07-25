@@ -1429,6 +1429,7 @@ export default function App() {
           onRegenerate={onRegenerateForInventory}
           onKeep={onKeepExistingLayout}
           busy={regenerating}
+          geometrySource={data?.geometry_source}
         />
       )}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
