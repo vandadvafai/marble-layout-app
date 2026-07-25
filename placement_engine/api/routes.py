@@ -742,12 +742,19 @@ def _build_plan_from_edits(
 
 
 class InventoryMatchPiece(BaseModel):
-    """One piece in the matcher request body. Only the nominal
-    dimensions are required — the matcher doesn't consume polygons.
+    """One piece in the matcher request body.
+
+    ``nominal_width_mm`` / ``nominal_height_mm`` are the caller's
+    dimensional hint. ``polygon`` (when supplied) is the piece's cut
+    ring in floor coordinates; the matcher intersects it with the demo
+    floor and matches against the CLIPPED bounding box, so a tile that
+    spills past the boundary is matched on the in-floor stone only —
+    not the oversized tile rectangle.
     """
     piece_id: str
     nominal_width_mm: float
     nominal_height_mm: float
+    polygon: Optional[list[list[float]]] = None
 
 
 class MatchInventoryRequest(BaseModel):
@@ -768,6 +775,22 @@ class MatchInventoryRequest(BaseModel):
     pieces: list[InventoryMatchPiece]
     allow_rotation: bool = True
     top_k: int | None = None
+
+
+def _empty_match_piece(
+    p: "InventoryMatchPiece", dims: tuple[float, float, bool],
+) -> dict:
+    """A no-inventory match row using floor-clipped required dims."""
+    req_w, req_h, clipped = dims
+    return {
+        "piece_id": p.piece_id,
+        "required_width_mm": req_w,
+        "required_height_mm": req_h,
+        "required_area_m2": round((req_w * req_h) / 1_000_000.0, 4),
+        "clipped_to_floor": clipped,
+        "status": "no_match",
+        "candidates": [],
+    }
 
 
 @router.post("/api/demo-layouts/{demo_id}/match-inventory")
@@ -798,6 +821,23 @@ def match_demo_inventory(
         # Operator set an env override to a nonexistent file. That
         # is a config error, not something the frontend can fix.
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    # Load the demo floor so we can clip each piece to it: the required
+    # slab size is the piece intersected with the floor, never the raw
+    # tile rectangle when part of it spills past the boundary.
+    from placement_engine.layout.floor_clip import clipped_required_dims
+    _floor = None
+    _dxf_path = Path(DEMOS[demo_id]["dxf"])
+    if _dxf_path.exists():
+        _floor = load_target_geometry_from_dxf(_dxf_path)
+
+    def _required_dims(p: "InventoryMatchPiece") -> tuple[float, float, bool]:
+        """(width, height, clipped_to_floor) for one requested piece."""
+        if p.polygon and _floor is not None:
+            poly = [(float(x), float(y)) for x, y in p.polygon]
+            return clipped_required_dims(poly, _floor)
+        return float(p.nominal_width_mm), float(p.nominal_height_mm), False
+
     if source.is_empty:
         # No inventory uploaded yet — return an empty candidate
         # list per piece so the frontend can render "no inventory"
@@ -809,17 +849,7 @@ def match_demo_inventory(
             "inventory_count": 0,
             "allow_rotation": body.allow_rotation,
             "pieces": [
-                {
-                    "piece_id": p.piece_id,
-                    "required_width_mm": p.nominal_width_mm,
-                    "required_height_mm": p.nominal_height_mm,
-                    "required_area_m2": round(
-                        (p.nominal_width_mm * p.nominal_height_mm)
-                        / 1_000_000.0, 4,
-                    ),
-                    "status": "no_match",
-                    "candidates": [],
-                }
+                _empty_match_piece(p, _required_dims(p))
                 for p in body.pieces
             ],
             "summary": {
@@ -839,21 +869,21 @@ def match_demo_inventory(
     pieces_out = []
     by_status: dict[str, int] = {}
     for p in body.pieces:
+        req_w, req_h, clipped = _required_dims(p)
         kwargs: dict = {"allow_rotation": body.allow_rotation}
         if effective_top_k is not None:
             kwargs["top_k"] = effective_top_k
         status, candidates = match_piece(
-            p.nominal_width_mm, p.nominal_height_mm, result.slabs,
+            req_w, req_h, result.slabs,
             **kwargs,
         )
         by_status[status] = by_status.get(status, 0) + 1
         pieces_out.append({
             "piece_id": p.piece_id,
-            "required_width_mm": p.nominal_width_mm,
-            "required_height_mm": p.nominal_height_mm,
-            "required_area_m2": round(
-                (p.nominal_width_mm * p.nominal_height_mm) / 1_000_000.0, 4,
-            ),
+            "required_width_mm": req_w,
+            "required_height_mm": req_h,
+            "required_area_m2": round((req_w * req_h) / 1_000_000.0, 4),
+            "clipped_to_floor": clipped,
             "status": status,
             "candidates": [candidate_to_dict(c) for c in candidates],
         })
@@ -1584,6 +1614,7 @@ def export_demo_dxf(demo_id: str, body: ExportDxfRequest):
     assignments = _build_factory_assignments(
         body.pieces, body.assignments,
         slab_by_id, body.allow_rotation,
+        floor=_demo_floor(demo_id),
     )
     fit_results = validate_factory_fit(assignments, policy)
 
@@ -1702,6 +1733,7 @@ def export_demo_factory_package(
     assignments = _build_factory_assignments(
         body.pieces, body.assignments,
         slab_by_id, body.allow_rotation,
+        floor=_demo_floor(demo_id),
     )
     fit_results = validate_factory_fit(assignments, policy)
 
@@ -1824,6 +1856,7 @@ def validate_demo_factory_fit(demo_id: str, body: ValidateFactoryFitRequest):
     assignments = _build_factory_assignments(
         body.pieces, body.assignments,
         slab_by_id, body.allow_rotation,
+        floor=_demo_floor(demo_id),
     )
     fit_results = validate_factory_fit(assignments, policy)
     return {
@@ -1860,15 +1893,35 @@ def _policy_from_body(body: ManufacturingPolicyBody) -> MarginPolicy:
     )
 
 
+def _demo_floor(demo_id: str):
+    """Load a demo's floor ``TargetGeometry`` (or None if the DXF is
+    missing). Used to clip pieces to the boundary before export/fit."""
+    meta = DEMOS.get(demo_id)
+    if meta is None:
+        return None
+    dxf_path = Path(meta["dxf"])
+    if not dxf_path.exists():
+        return None
+    return load_target_geometry_from_dxf(dxf_path)
+
+
 def _build_factory_assignments(
     pieces: list[ExportDxfPiece],
     assignments: dict[str, str | None],
     slab_by_id: dict,
     allow_rotation: bool,
+    floor=None,
 ) -> list[AssignmentInput]:
     """Turn the wire payload into ``AssignmentInput`` records the
     fit checker + writer consume. Re-runs the matcher per piece so
-    the rotation and waste fields agree with what the UI showed."""
+    the rotation and waste fields agree with what the UI showed.
+
+    ``floor`` (a ``TargetGeometry``) clips each piece to the real floor
+    boundary first: the fabricated stone — and therefore the fit check,
+    the cut dimensions AND the exported polygon — is the in-floor
+    intersection, never a tile rectangle that overhangs the boundary.
+    """
+    from placement_engine.layout.floor_clip import clip_piece_to_floor
     out: list[AssignmentInput] = []
     for p in pieces:
         slab_id = assignments.get(p.piece_id)
@@ -1887,13 +1940,27 @@ def _build_factory_assignments(
             if slab is not None and slab.excel_height_mm else slab_h
         )
 
+        # Clip the piece to the floor so no out-of-boundary material is
+        # exported or fit-checked. Falls back to the raw polygon when
+        # there's no floor or the clip is degenerate.
+        raw_polygon = [(float(x), float(y)) for x, y in p.polygon]
+        clip_polygon = raw_polygon
+        if floor is not None and raw_polygon:
+            ring, _clipped = clip_piece_to_floor(raw_polygon, floor)
+            if ring:
+                clip_polygon = ring
+        xs = [pt[0] for pt in clip_polygon] if clip_polygon else [0.0]
+        ys = [pt[1] for pt in clip_polygon] if clip_polygon else [0.0]
+        req_w = (max(xs) - min(xs)) if clip_polygon else p.nominal_width_mm
+        req_h = (max(ys) - min(ys)) if clip_polygon else p.nominal_height_mm
+
         rotation_needed = False
         waste_fraction: float | None = None
-        cut_w = p.nominal_width_mm
-        cut_h = p.nominal_height_mm
+        cut_w = req_w
+        cut_h = req_h
         if slab is not None:
             status, candidates = match_piece(
-                p.nominal_width_mm, p.nominal_height_mm,
+                req_w, req_h,
                 [slab],
                 allow_rotation=allow_rotation,
             )
@@ -1905,7 +1972,7 @@ def _build_factory_assignments(
 
         out.append(AssignmentInput(
             piece_id=p.piece_id,
-            polygon=[(x, y) for x, y in p.polygon],
+            polygon=clip_polygon,
             cut_width_mm=cut_w,
             cut_height_mm=cut_h,
             slab_id=slab_id,

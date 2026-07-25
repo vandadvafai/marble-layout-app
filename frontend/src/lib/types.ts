@@ -315,6 +315,9 @@ export interface PieceMatchResult {
   required_width_mm: number;
   required_height_mm: number;
   required_area_m2: number;
+  /** True when the piece extended past the floor and the required size
+   *  is the in-floor (clipped) stone, not the full tile rectangle. */
+  clipped_to_floor?: boolean;
   status: MatchStatus;
   candidates: SlabCandidate[];
 }

@@ -409,6 +409,19 @@ function PieceBody({
           </span>
         </div>
       )}
+      {match?.clipped_to_floor && (
+        <div className="props-row">
+          <span className="props-label">Required stone</span>
+          <span className="props-value">
+            clipped to floor boundary —{" "}
+            {Math.round(match.required_width_mm)} ×{" "}
+            {Math.round(match.required_height_mm)} mm
+            <span className="props-hint">
+              {" "}(matched on the in-floor area, not the full tile)
+            </span>
+          </span>
+        </div>
+      )}
     </>
   );
 }

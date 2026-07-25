@@ -345,8 +345,13 @@ export function postMatchInventory(
       const cut = cutDimsForPiece(p);
       return {
         piece_id: p.piece_id,
+        // Dimensional hint (fallback); the backend prefers the polygon.
         nominal_width_mm: cut.width_mm,
         nominal_height_mm: cut.height_mm,
+        // Send the cut ring so the backend can intersect it with the
+        // real floor boundary and match against the in-floor stone,
+        // never a tile rectangle that overhangs the floor edge.
+        polygon: p.polygon,
       };
     }),
     allow_rotation: allowRotation,
