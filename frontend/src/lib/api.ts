@@ -8,6 +8,7 @@ import type {
   CalibrationRecord,
   CalibrationRecordsResponse,
   CalibrationStatus,
+  DeleteCalibrationResponse,
   DemoIndexResponse,
   DemoLayoutResponse,
   InventoryCurrentResponse,
@@ -285,6 +286,24 @@ export function submitManualCorners(
     `/calibration/${encodeURIComponent(slabId)}/manual-corners`,
     { corners },
   );
+}
+
+/** Delete a rejected / missing-photo record from the active session.
+ *  The backend refuses (400) approved / needs-review rows and returns
+ *  the refreshed records + counts so the caller can update state. */
+export async function deleteCalibrationRecord(
+  slabId: string,
+): Promise<DeleteCalibrationResponse> {
+  const path = `/calibration/${encodeURIComponent(slabId)}`;
+  const res = await fetch(`${BASE}${path}`, { method: "DELETE" });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(
+      `DELETE ${path} failed: ${res.status} ${res.statusText}` +
+        (detail ? ` — ${detail}` : ""),
+    );
+  }
+  return (await res.json()) as DeleteCalibrationResponse;
 }
 
 /** Swap a slab's source photo and re-run the same classifier every

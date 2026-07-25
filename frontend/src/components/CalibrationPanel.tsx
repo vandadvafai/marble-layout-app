@@ -13,7 +13,8 @@ import { useRef, useState } from "react";
 import PanelCard from "./ui/PanelCard";
 import StatusPill, { type StatusTone } from "./ui/StatusPill";
 import {
-  calibrationImageUrl, replaceSlabImage, setCalibrationStatus,
+  calibrationImageUrl, deleteCalibrationRecord, replaceSlabImage,
+  setCalibrationStatus,
 } from "../lib/api";
 import type {
   CalibrationCounts,
@@ -99,6 +100,25 @@ export default function CalibrationPanel({
     }
   };
 
+  const runDelete = async (record: CalibrationRecord) => {
+    const confirmed = window.confirm(
+      `Delete slab "${record.slab_id}" from this upload? `
+      + "This removes the record and any of its photos permanently.",
+    );
+    if (!confirmed) return;
+    setActionError(null);
+    setBusySlabId(record.slab_id);
+    try {
+      await deleteCalibrationRecord(record.slab_id);
+      // Drop it locally; the parent recomputes counts via calibrationCounts.
+      onRecordsChange(records.filter((r) => r.slab_id !== record.slab_id));
+    } catch (e) {
+      setActionError((e as Error).message);
+    } finally {
+      setBusySlabId(null);
+    }
+  };
+
   const groups = GROUP_ORDER.map((g) => ({
     ...g,
     rows: records.filter((r) => r.calibration_status === g.status),
@@ -157,6 +177,7 @@ export default function CalibrationPanel({
                 onAddPhoto={(file) => runAction(
                   r.slab_id, () => replaceSlabImage(r.slab_id, file),
                 )}
+                onDelete={() => runDelete(r)}
               />
             ))}
           </div>
@@ -168,7 +189,7 @@ export default function CalibrationPanel({
 
 
 function CalibrationRow({
-  record, tone, busy, onApprove, onReject, onReview, onAddPhoto,
+  record, tone, busy, onApprove, onReject, onReview, onAddPhoto, onDelete,
 }: {
   record: CalibrationRecord;
   tone: StatusTone;
@@ -177,6 +198,7 @@ function CalibrationRow({
   onReject: () => void;
   onReview: () => void;
   onAddPhoto: (file: File) => void;
+  onDelete: () => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const hasPhoto = !!record.calibrated_image_path || !!record.original_image_path;
@@ -245,6 +267,7 @@ function CalibrationRow({
           <>
             <ActionBtn label="Review" disabled={busy} onClick={onReview} />
             <ActionBtn label="Approve" disabled={busy} onClick={onApprove} />
+            <ActionBtn label="Delete" disabled={busy} onClick={onDelete} />
           </>
         )}
         {record.calibration_status === "missing_photo" && (
@@ -264,6 +287,7 @@ function CalibrationRow({
               label="Add photo" disabled={busy}
               onClick={() => fileRef.current?.click()}
             />
+            <ActionBtn label="Delete" disabled={busy} onClick={onDelete} />
           </>
         )}
       </div>

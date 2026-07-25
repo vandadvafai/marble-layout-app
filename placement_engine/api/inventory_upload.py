@@ -433,6 +433,59 @@ def replace_slab_image(
     raise LookupError(f"slab {slab_id!r} not in active upload")
 
 
+# Statuses an operator is allowed to delete from the active session.
+# Approved / Needs Review rows are load-bearing (approved feeds Layout
+# Helper; needs-review still awaits a decision) and are NOT deletable.
+_DELETABLE_STATUSES = frozenset({
+    CalibrationStatus.REJECTED,
+    CalibrationStatus.MISSING_PHOTO,
+})
+
+
+def _safe_unlink_within_project(session: UploadSession, path_str: str | None) -> None:
+    """Delete ``path_str`` only when it resolves inside this project's
+    root — never touch files outside the upload project."""
+    if not path_str:
+        return
+    try:
+        target = Path(path_str).resolve()
+        root = session.project_paths.root.resolve()
+    except OSError:
+        return
+    if not target.is_relative_to(root):
+        return
+    target.unlink(missing_ok=True)
+
+
+def delete_calibration_record(slab_id: str) -> CalibrationRecord:
+    """Remove a ``rejected`` / ``missing_photo`` record from the active
+    session entirely and re-persist.
+
+    Deletes the record from the in-memory session, ``calibrations.json``
+    and the regenerated ``clean_slabs.json`` (via
+    ``_persist_current_session``), and removes any original/calibrated
+    image files that live inside the project. Refuses (``ValueError``)
+    to delete an approved or needs-review row; raises ``LookupError``
+    when there is no active session or the slab isn't found.
+    """
+    session = get_active_upload()
+    if session is None:
+        raise LookupError("no active upload")
+    for i, rec in enumerate(session.calibration_records):
+        if rec.slab_id == slab_id:
+            if rec.calibration_status not in _DELETABLE_STATUSES:
+                raise ValueError(
+                    f"slab {slab_id!r} is {rec.calibration_status.value}; "
+                    "only rejected or missing_photo records can be deleted"
+                )
+            _safe_unlink_within_project(session, rec.original_image_path)
+            _safe_unlink_within_project(session, rec.calibrated_image_path)
+            del session.calibration_records[i]
+            _persist_current_session(session)
+            return rec
+    raise LookupError(f"slab {slab_id!r} not in active upload")
+
+
 def _persist_current_session(session: UploadSession) -> None:
     save_records(session.project_paths, session.calibration_records)
     save_standardized_inventory(
@@ -443,7 +496,18 @@ def _persist_current_session(session: UploadSession) -> None:
         },
     )
     # Refresh the summary + meta so subsequent GETs report new counts.
-    session.summary["calibration"] = count_by_status(session.calibration_records)
+    records = session.calibration_records
+    counts = count_by_status(records)
+    session.summary["calibration"] = counts
+    # Keep the count-derived summary fields consistent when records are
+    # added/removed/re-statused (e.g. a delete lowers total_rows).
+    session.summary["total_rows"] = len(records)
+    session.summary["valid_slabs"] = counts["approved"]
+    session.summary["invalid_slabs"] = counts["rejected"] + counts["missing_photo"]
+    session.summary["linked_photos"] = sum(
+        1 for r in records if r.original_image_path)
+    session.summary["slabs_without_photos"] = [
+        r.slab_id for r in records if r.original_image_path is None]
     save_meta(session.project_paths, {
         "session_id": session.session_id,
         "uploaded_at": session.uploaded_at,

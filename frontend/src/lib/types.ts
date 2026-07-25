@@ -554,6 +554,14 @@ export interface CalibrationRecordsResponse {
   counts: CalibrationCounts;
 }
 
+export interface DeleteCalibrationResponse {
+  deleted: boolean;
+  slab_id: string;
+  active: boolean;
+  records: CalibrationRecord[];
+  counts: CalibrationCounts;
+}
+
 export interface InventoryCurrentResponse {
   active: boolean;
   session_id?: string;

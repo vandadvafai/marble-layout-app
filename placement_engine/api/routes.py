@@ -1228,6 +1228,47 @@ def post_calibration_status(
     return {"record": updated.to_dict()}
 
 
+@router.delete("/api/calibration/{slab_id}")
+def delete_calibration(slab_id: str) -> dict:
+    """Delete a rejected / missing-photo calibration record from the
+    active session.
+
+    Removes the record from memory, ``calibrations.json`` and the
+    regenerated ``clean_slabs.json``, and drops any of its image files
+    inside the project. Returns the refreshed ``{active, records,
+    counts}`` so the frontend can update Step 3 without a reload.
+    Approved / needs-review rows are load-bearing and yield 400."""
+    from placement_engine.api.inventory_upload import (
+        calibration_records_dict,
+        delete_calibration_record,
+    )
+    from placement_engine.calibration import count_by_status
+    try:
+        deleted = delete_calibration_record(slab_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    session = get_active_upload()
+    if session is None:
+        # The delete emptied the session (all records gone).
+        return {
+            "deleted": True, "slab_id": deleted.slab_id,
+            "active": False, "records": [],
+            "counts": {
+                "approved": 0, "needs_review": 0,
+                "missing_photo": 0, "rejected": 0,
+            },
+        }
+    return {
+        "deleted": True,
+        "slab_id": deleted.slab_id,
+        "active": True,
+        "records": calibration_records_dict(session),
+        "counts": count_by_status(session.calibration_records),
+    }
+
+
 @router.post("/api/calibration/{slab_id}/replace-image")
 async def post_replace_image(
     slab_id: str, image: UploadFile = File(...),

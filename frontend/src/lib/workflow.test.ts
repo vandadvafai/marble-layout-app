@@ -74,6 +74,48 @@ describe("calibrationCounts", () => {
   });
 });
 
+describe("deleting rejected / missing_photo records", () => {
+  // The CalibrationPanel deletes a row locally by filtering it out of
+  // the records list; the parent then recomputes counts via
+  // calibrationCounts. These tests pin that recompute + readiness.
+  const remove = (records: CalibrationRecord[], slabId: string) =>
+    records.filter((r) => r.slab_id !== slabId);
+
+  test("deleting a missing_photo record reduces the missing count", () => {
+    const records = [
+      record("a", "approved"),
+      record("b", "missing_photo"),
+    ];
+    expect(calibrationCounts(records).missing_photo).toBe(1);
+    const after = remove(records, "b");
+    expect(calibrationCounts(after).missing_photo).toBe(0);
+  });
+
+  test("Step 4 unblocks after deleting the blocking missing_photo row", () => {
+    // One approved slab + one missing photo → blocked. Deleting the
+    // missing-photo row leaves only the approved slab → ready.
+    const records = [
+      record("a", "approved"),
+      record("b", "missing_photo"),
+    ];
+    expect(isInventoryReady(calibrationResponse(records), null)).toBe(false);
+    const after = remove(records, "b");
+    expect(isInventoryReady(calibrationResponse(after), null)).toBe(true);
+  });
+
+  test("deleting a rejected row leaves the remaining approved slab ready", () => {
+    const records = [
+      record("a", "approved"),
+      record("b", "rejected"),
+    ];
+    const after = remove(records, "b");
+    expect(calibrationCounts(after)).toEqual({
+      approved: 1, needs_review: 0, missing_photo: 0, rejected: 0,
+    });
+    expect(isInventoryReady(calibrationResponse(after), null)).toBe(true);
+  });
+});
+
 describe("isInventoryReady", () => {
   test("blocks when any slab needs review", () => {
     const calibration = calibrationResponse([
