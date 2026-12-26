@@ -493,7 +493,7 @@ $SKPOLY
   9
 $TDCREATE
  40
-2461401.546574074
+2461401.6080671297
   9
 $TDUCREATE
  40
@@ -501,7 +501,7 @@ $TDUCREATE
   9
 $TDUPDATE
  40
-2461401.546574074
+2461401.6080671297
   9
 $TDUUPDATE
  40
@@ -553,7 +553,7 @@ $SPLINESEGS
   9
 $HANDSEED
   5
-B8
+B9
   9
 $SURFTAB1
  70
@@ -933,11 +933,11 @@ $PSTYLEMODE
   9
 $FINGERPRINTGUID
   2
-{4F9EADC4-E08E-45E2-A5EF-8A7B4531F8C9}
+{A5B8187F-5E72-4B04-AC13-DE7116E1AB76}
   9
 $VERSIONGUID
   2
-{B15BE2F0-FE57-4829-B0E2-8F92A1DE4958}
+{AAA045BE-287F-4AAE-8226-8BBFAE71FAA7}
   9
 $EXTNAMES
 290
@@ -2237,7 +2237,7 @@ LAYER
 100
 AcDbSymbolTable
  70
-10
+11
   0
 LAYER
   5
@@ -2472,6 +2472,30 @@ OFFCUTS
 0
  62
 3
+  6
+Continuous
+370
+-3
+390
+13
+347
+21
+  0
+LAYER
+  5
+92
+330
+1
+100
+AcDbSymbolTableRecord
+100
+AcDbLayerTableRecord
+  2
+STONE_OUTLINE
+ 70
+0
+ 62
+9
   6
 Continuous
 370
@@ -3281,7 +3305,7 @@ ACAD
   0
 APPID
   5
-B5
+B6
 330
 3
 100
@@ -3295,7 +3319,7 @@ HATCHBACKGROUNDCOLOR
   0
 APPID
   5
-B6
+B7
 330
 3
 100
@@ -5407,7 +5431,7 @@ ENTITIES
   0
 LWPOLYLINE
   5
-92
+93
 330
 17
 100
@@ -5439,7 +5463,7 @@ AcDbPolyline
   0
 LWPOLYLINE
   5
-93
+94
 330
 17
 100
@@ -5473,7 +5497,7 @@ AcDbPolyline
   0
 TEXT
   5
-94
+95
 330
 17
 100
@@ -5503,7 +5527,7 @@ AcDbText
   0
 TEXT
   5
-95
+96
 330
 17
 100
@@ -5521,7 +5545,7 @@ AcDbText
  40
 25.666666666666668
   1
-slab 2800 x 1600 mm · quartzite · company · waste 51.79% · blade 3.5 mm
+slab 2800 x 1600 mm · quartzite · company · waste 51.79% · blade 3.5 mm · status ok_to_cut · SUGGESTION, not approved
  11
 0.0
  21
@@ -5533,7 +5557,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-96
+97
 330
 17
 100
@@ -5565,7 +5589,7 @@ AcDbPolyline
   0
 TEXT
   5
-97
+98
 330
 17
 100
@@ -5599,7 +5623,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-98
+99
 330
 17
 100
@@ -5631,7 +5655,7 @@ AcDbPolyline
   0
 TEXT
   5
-99
+9A
 330
 17
 100
@@ -5665,7 +5689,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9A
+9B
 330
 17
 100
@@ -5697,7 +5721,7 @@ AcDbPolyline
   0
 TEXT
   5
-9B
+9C
 330
 17
 100
@@ -5731,7 +5755,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9C
+9D
 330
 17
 100
@@ -5763,7 +5787,7 @@ AcDbPolyline
   0
 TEXT
   5
-9D
+9E
 330
 17
 100
@@ -5797,7 +5821,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9E
+9F
 330
 17
 100
@@ -5829,7 +5853,7 @@ AcDbPolyline
   0
 TEXT
   5
-9F
+A0
 330
 17
 100
@@ -5863,7 +5887,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-A0
+A1
 330
 17
 100
@@ -5895,7 +5919,7 @@ AcDbPolyline
   0
 TEXT
   5
-A1
+A2
 330
 17
 100
@@ -5929,7 +5953,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-A2
+A3
 330
 17
 100
@@ -5961,7 +5985,7 @@ AcDbPolyline
   0
 TEXT
   5
-A3
+A4
 330
 17
 100
@@ -5995,7 +6019,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-A4
+A5
 330
 17
 100
@@ -6027,7 +6051,7 @@ AcDbPolyline
   0
 TEXT
   5
-A5
+A6
 330
 17
 100
@@ -6061,7 +6085,7 @@ AcDbText
   0
 TEXT
   5
-A6
+A7
 330
 17
 100
@@ -6095,7 +6119,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-A7
+A8
 330
 17
 100
@@ -6127,7 +6151,7 @@ AcDbPolyline
   0
 TEXT
   5
-A8
+A9
 330
 17
 100
@@ -6161,7 +6185,7 @@ AcDbText
   0
 TEXT
   5
-A9
+AA
 330
 17
 100
@@ -6195,7 +6219,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-AA
+AB
 330
 17
 100
@@ -6227,7 +6251,7 @@ AcDbPolyline
   0
 TEXT
   5
-AB
+AC
 330
 17
 100
@@ -6261,7 +6285,7 @@ AcDbText
   0
 TEXT
   5
-AC
+AD
 330
 17
 100
@@ -6295,7 +6319,7 @@ AcDbText
   0
 LINE
   5
-AD
+AE
 330
 17
 100
@@ -6319,7 +6343,7 @@ AcDbLine
   0
 TEXT
   5
-AE
+AF
 330
 17
 100
@@ -6349,7 +6373,7 @@ AcDbText
   0
 LINE
   5
-AF
+B0
 330
 17
 100
@@ -6373,7 +6397,7 @@ AcDbLine
   0
 TEXT
   5
-B0
+B1
 330
 17
 100
@@ -6403,7 +6427,7 @@ AcDbText
   0
 LINE
   5
-B1
+B2
 330
 17
 100
@@ -6427,7 +6451,7 @@ AcDbLine
   0
 TEXT
   5
-B2
+B3
 330
 17
 100
@@ -6457,7 +6481,7 @@ AcDbText
   0
 LINE
   5
-B3
+B4
 330
 17
 100
@@ -6481,7 +6505,7 @@ AcDbLine
   0
 TEXT
   5
-B4
+B5
 330
 17
 100
@@ -7599,7 +7623,7 @@ CREATED_BY_EZDXF
   3
 WRITTEN_BY_EZDXF
 350
-B7
+B8
   0
 DICTIONARYVAR
   5
@@ -7611,7 +7635,7 @@ DictionaryVariables
 280
 0
   1
-1.4.3 @ 2026-12-26T09:37:04.611072+00:00
+1.4.3 @ 2026-12-26T11:05:37.769036+00:00
   0
 VISUALSTYLE
   5
@@ -14165,7 +14189,7 @@ strokes_ogs.tif
   0
 DICTIONARYVAR
   5
-B7
+B8
 330
 2D
 100
@@ -14173,7 +14197,7 @@ DictionaryVariables
 280
 0
   1
-1.4.3 @ 2026-12-26T09:37:04.613532+00:00
+1.4.3 @ 2026-12-26T11:05:37.771568+00:00
   0
 ENDSEC
   0

@@ -175,7 +175,7 @@ def test_avoid_defect_is_never_overlapped():
 def test_defect_covering_the_slab_blocks_placement_with_a_plain_reason():
     s = slab(defects=(DefectSpec("stain", "stain", "avoid", 0, 0, 3000, 2000),))
     option = suggest_cut_plans([s], [piece("A", 1000, 500)], RULES)[0]
-    assert "defect marked 'avoid'" in option.unplaced[0].reason
+    assert "defect that must be avoided" in option.unplaced[0].reason
 
 
 def test_show_defect_only_warns():

@@ -1,0 +1,2242 @@
+{
+  "contract_version": "2",
+  "engine_version": "0.1.39",
+  "units": "mm, origin bottom-left of the slab, x along the slab length",
+  "approved": false,
+  "pattern": "vein_matched",
+  "options": [
+    {
+      "objective": "least_waste",
+      "also_best_for": [
+        "fewest_cuts"
+      ],
+      "approved": false,
+      "stays_inside_usable": true,
+      "outside_usable_reason": "",
+      "figures": {
+        "pieces_placed": 5,
+        "pieces_not_placed": 1,
+        "slabs_used": 1,
+        "used_area_m2": 2.15,
+        "slab_area_m2": 6.0,
+        "waste_pct": 64.17,
+        "scrap_area_m2": 3.85,
+        "largest_offcut_m2": 0.8197,
+        "cuts": 10,
+        "shared_cuts": 4,
+        "cuts_stopping_inside": 5,
+        "total_cut_length_m": 17.49,
+        "run_out_clashes": 0,
+        "usable_area_m2": 6.0,
+        "usable_area_used_pct": 35.83,
+        "pieces_outside_usable": 0,
+        "pieces_needing_approval": 0
+      },
+      "slabs": [
+        {
+          "slab_id": "os-slab-4001",
+          "serial": "DEMO-0004-01",
+          "length_mm": 3000.0,
+          "width_mm": 2000.0,
+          "ownership": "company",
+          "material": "marble",
+          "status": "cracked_ok",
+          "slab_group": "vein-A",
+          "plus_mark": true,
+          "stone_outline_mm": [
+            [
+              -25.0,
+              -10.0
+            ],
+            [
+              1500.0,
+              -18.0
+            ],
+            [
+              3045.0,
+              -8.0
+            ],
+            [
+              3038.0,
+              1000.0
+            ],
+            [
+              3050.0,
+              2012.0
+            ],
+            [
+              1500.0,
+              2020.0
+            ],
+            [
+              -15.0,
+              2010.0
+            ],
+            [
+              -30.0,
+              1000.0
+            ]
+          ],
+          "pieces": [
+            {
+              "code": "V-01",
+              "instance": 1,
+              "x_mm": 100.0,
+              "y_mm": 100.0,
+              "length_mm": 1200.0,
+              "width_mm": 800.0,
+              "rotation_deg": 0,
+              "outline_mm": [
+                [
+                  100.0,
+                  900.0
+                ],
+                [
+                  1300.0,
+                  900.0
+                ],
+                [
+                  1300.0,
+                  500.0
+                ],
+                [
+                  600.0,
+                  500.0
+                ],
+                [
+                  600.0,
+                  100.0
+                ],
+                [
+                  100.0,
+                  100.0
+                ]
+              ],
+              "cut_whole": false,
+              "vein_locked": true,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [
+                "needs_dxf",
+                "inside_corner",
+                "hand_finish",
+                "vein_locked"
+              ],
+              "warnings": [
+                "1 inside corner(s) at 90 degrees: the saw stops 70 mm before the corner and the rest is cut by hand.",
+                "Kept to its real outline and cut from the DXF: it is not in the straight-cut list, and the blade run-out along its own edges was NOT checked.",
+                "The outline was NOT checked for manufacturability."
+              ]
+            },
+            {
+              "code": "V-02",
+              "instance": 1,
+              "x_mm": 1400.0,
+              "y_mm": 1450.0,
+              "length_mm": 1500.0,
+              "width_mm": 500.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": true,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [
+                "vein_locked"
+              ],
+              "warnings": []
+            },
+            {
+              "code": "FL-42",
+              "instance": 1,
+              "x_mm": 1303.5,
+              "y_mm": 0.0,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "FL-42",
+              "instance": 2,
+              "x_mm": 1907.0,
+              "y_mm": 0.0,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "FL-42",
+              "instance": 3,
+              "x_mm": 700.0,
+              "y_mm": 0.0,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                -1.75
+              ],
+              "end_mm": [
+                3050.0,
+                -1.75
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 2,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                1448.25
+              ],
+              "end_mm": [
+                3050.0,
+                1448.25
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 3,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                1951.75
+              ],
+              "end_mm": [
+                3050.0,
+                1951.75
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 4,
+              "orientation": "vertical",
+              "start_mm": [
+                1301.75,
+                -18.0
+              ],
+              "end_mm": [
+                1301.75,
+                2020.0
+              ],
+              "length_mm": 2038.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 5,
+              "orientation": "vertical",
+              "start_mm": [
+                2901.75,
+                -18.0
+              ],
+              "end_mm": [
+                2901.75,
+                2020.0
+              ],
+              "length_mm": 2038.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 6,
+              "orientation": "horizontal",
+              "start_mm": [
+                700.0,
+                401.75
+              ],
+              "end_mm": [
+                3050.0,
+                401.75
+              ],
+              "length_mm": 2350.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 7,
+              "orientation": "vertical",
+              "start_mm": [
+                1398.25,
+                1450.0
+              ],
+              "end_mm": [
+                1398.25,
+                2020.0
+              ],
+              "length_mm": 570.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 8,
+              "orientation": "vertical",
+              "start_mm": [
+                698.25,
+                -18.0
+              ],
+              "end_mm": [
+                698.25,
+                400.0
+              ],
+              "length_mm": 418.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 9,
+              "orientation": "vertical",
+              "start_mm": [
+                1905.25,
+                -18.0
+              ],
+              "end_mm": [
+                1905.25,
+                400.0
+              ],
+              "length_mm": 418.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2"
+              ]
+            },
+            {
+              "order": 10,
+              "orientation": "vertical",
+              "start_mm": [
+                2508.75,
+                -18.0
+              ],
+              "end_mm": [
+                2508.75,
+                400.0
+              ],
+              "length_mm": 418.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "FL-42#2"
+              ]
+            }
+          ],
+          "offcuts": [
+            {
+              "x_mm": 1400.0,
+              "y_mm": 900.0,
+              "length_mm": 1500.0,
+              "width_mm": 546.5,
+              "area_m2": 0.81975,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 900.0,
+              "length_mm": 1300.0,
+              "width_mm": 546.5,
+              "area_m2": 0.71045,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 1450.0,
+              "length_mm": 1300.0,
+              "width_mm": 500.0,
+              "area_m2": 0.65,
+              "classification": "sample",
+              "contains_defect": true
+            },
+            {
+              "x_mm": 1303.5,
+              "y_mm": 500.0,
+              "length_mm": 1596.5,
+              "width_mm": 400.0,
+              "area_m2": 0.6386,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2510.5,
+              "y_mm": 0.0,
+              "length_mm": 389.5,
+              "width_mm": 400.0,
+              "area_m2": 0.1558,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2903.5,
+              "y_mm": 403.5,
+              "length_mm": 96.5,
+              "width_mm": 1043.0,
+              "area_m2": 0.10065,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 100.0,
+              "length_mm": 100.0,
+              "width_mm": 800.0,
+              "area_m2": 0.08,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 696.5,
+              "width_mm": 100.0,
+              "area_m2": 0.06965,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 700.0,
+              "y_mm": 403.5,
+              "length_mm": 600.0,
+              "width_mm": 96.5,
+              "area_m2": 0.0579,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1303.5,
+              "y_mm": 403.5,
+              "length_mm": 600.0,
+              "width_mm": 96.5,
+              "area_m2": 0.0579,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1907.0,
+              "y_mm": 403.5,
+              "length_mm": 600.0,
+              "width_mm": 96.5,
+              "area_m2": 0.0579,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1303.5,
+              "y_mm": 900.0,
+              "length_mm": 93.0,
+              "width_mm": 546.5,
+              "area_m2": 0.050825,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2903.5,
+              "y_mm": 1450.0,
+              "length_mm": 96.5,
+              "width_mm": 500.0,
+              "area_m2": 0.04825,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1303.5,
+              "y_mm": 1450.0,
+              "length_mm": 93.0,
+              "width_mm": 500.0,
+              "area_m2": 0.0465,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2903.5,
+              "y_mm": 0.0,
+              "length_mm": 96.5,
+              "width_mm": 400.0,
+              "area_m2": 0.0386,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2510.5,
+              "y_mm": 403.5,
+              "length_mm": 389.5,
+              "width_mm": 96.5,
+              "area_m2": 0.037587,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 600.0,
+              "y_mm": 100.0,
+              "length_mm": 96.5,
+              "width_mm": 300.0,
+              "area_m2": 0.02895,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 600.0,
+              "y_mm": 403.5,
+              "length_mm": 96.5,
+              "width_mm": 96.5,
+              "area_m2": 0.009312,
+              "classification": "sample",
+              "contains_defect": false
+            }
+          ],
+          "defects": [
+            {
+              "id": "def-41",
+              "type": "blue",
+              "action": "avoid",
+              "x_mm": 60.0,
+              "y_mm": 1810.0,
+              "length_mm": 200.0,
+              "width_mm": 150.0,
+              "size_known": true
+            },
+            {
+              "id": "def-42",
+              "type": "resin",
+              "action": "show",
+              "x_mm": 300.0,
+              "y_mm": 300.0,
+              "length_mm": 0.0,
+              "width_mm": 0.0,
+              "size_known": false
+            }
+          ],
+          "used_area_m2": 2.15,
+          "usable_area_m2": 6.0,
+          "waste_pct": 64.17,
+          "shared_cuts": 4,
+          "cuts_stopping_inside": 5,
+          "run_out_clashes": 0,
+          "pieces_outside_usable": 0,
+          "warnings": [
+            "The slab is cracked but released for cutting (status 'cracked_ok'): check where the crack runs.",
+            "The slab carries a plus mark (note only).",
+            "Piece V-01#1 lies over defect 'def-42' (resin): allowed, to be repaired or accepted. The size of the damage is not known - please measure it."
+          ]
+        }
+      ],
+      "unplaced": [
+        {
+          "code": "FL-41",
+          "instance": 1,
+          "length_mm": 3040.0,
+          "width_mm": 450.0,
+          "slab_id": null,
+          "reason": "The piece (3040 x 450 mm) is larger than every slab of group 'vein-A' (the largest usable area is 3000 x 2000 mm, slab 'os-slab-4001')."
+        }
+      ],
+      "unused_slab_ids": [
+        "os-slab-4002",
+        "os-slab-4003"
+      ],
+      "check": {
+        "passed": true,
+        "errors": [],
+        "warnings": [
+          {
+            "rule": "slab_status",
+            "slab_id": "os-slab-4001",
+            "pieces": [],
+            "message": "Slab 'os-slab-4001' is cracked but released for cutting: check where the crack runs."
+          },
+          {
+            "rule": "avoid_defects",
+            "slab_id": "os-slab-4001",
+            "pieces": [
+              "V-01#1"
+            ],
+            "message": "Piece V-01#1 on slab 'os-slab-4001' lies over defect 'def-42' (resin): allowed, to be repaired or accepted. The size of the damage is not known - please measure it."
+          }
+        ],
+        "checks_run": [
+          "every_piece_once",
+          "slab_status",
+          "slab_assignment",
+          "slab_group",
+          "pattern",
+          "vein_locked",
+          "sizes_unchanged",
+          "on_stone",
+          "outside_usable",
+          "no_overlap",
+          "blade_gap",
+          "avoid_defects",
+          "cuts_cover_pieces",
+          "cuts_clear_of_pieces",
+          "run_out_clear",
+          "edge_to_edge_claims",
+          "offcuts",
+          "figures",
+          "approved"
+        ],
+        "not_checked": [
+          "min_piece_side_mm",
+          "max_cut_length_mm",
+          "min_piece_width_by_material_mm.marble",
+          "min_piece_width_by_material_mm.other",
+          "max_outside_usable_mm",
+          "manufacturability of non-rectangular outlines (inside corners, curves)",
+          "blade run-out along the edges of pieces that are cut from a DXF outline",
+          "whether a piece is on the stone, for slabs sent without a stone outline"
+        ]
+      }
+    },
+    {
+      "objective": "outside_usable_area",
+      "also_best_for": [],
+      "approved": false,
+      "stays_inside_usable": false,
+      "outside_usable_reason": "Going past the usable area places 1 more piece(s): 1 piece(s) outside, 1 needing approval.",
+      "figures": {
+        "pieces_placed": 6,
+        "pieces_not_placed": 0,
+        "slabs_used": 1,
+        "used_area_m2": 3.518,
+        "slab_area_m2": 6.0,
+        "waste_pct": 41.37,
+        "scrap_area_m2": 2.482,
+        "largest_offcut_m2": 0.6983,
+        "cuts": 14,
+        "shared_cuts": 4,
+        "cuts_stopping_inside": 7,
+        "total_cut_length_m": 26.17,
+        "run_out_clashes": 3,
+        "usable_area_m2": 6.0,
+        "usable_area_used_pct": 58.63,
+        "pieces_outside_usable": 1,
+        "pieces_needing_approval": 1
+      },
+      "slabs": [
+        {
+          "slab_id": "os-slab-4001",
+          "serial": "DEMO-0004-01",
+          "length_mm": 3000.0,
+          "width_mm": 2000.0,
+          "ownership": "company",
+          "material": "marble",
+          "status": "cracked_ok",
+          "slab_group": "vein-A",
+          "plus_mark": true,
+          "stone_outline_mm": [
+            [
+              -25.0,
+              -10.0
+            ],
+            [
+              1500.0,
+              -18.0
+            ],
+            [
+              3045.0,
+              -8.0
+            ],
+            [
+              3038.0,
+              1000.0
+            ],
+            [
+              3050.0,
+              2012.0
+            ],
+            [
+              1500.0,
+              2020.0
+            ],
+            [
+              -15.0,
+              2010.0
+            ],
+            [
+              -30.0,
+              1000.0
+            ]
+          ],
+          "pieces": [
+            {
+              "code": "V-01",
+              "instance": 1,
+              "x_mm": 100.0,
+              "y_mm": 100.0,
+              "length_mm": 1200.0,
+              "width_mm": 800.0,
+              "rotation_deg": 0,
+              "outline_mm": [
+                [
+                  100.0,
+                  900.0
+                ],
+                [
+                  1300.0,
+                  900.0
+                ],
+                [
+                  1300.0,
+                  500.0
+                ],
+                [
+                  600.0,
+                  500.0
+                ],
+                [
+                  600.0,
+                  100.0
+                ],
+                [
+                  100.0,
+                  100.0
+                ]
+              ],
+              "cut_whole": false,
+              "vein_locked": true,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [
+                "needs_dxf",
+                "inside_corner",
+                "hand_finish",
+                "vein_locked"
+              ],
+              "warnings": [
+                "1 inside corner(s) at 90 degrees: the saw stops 70 mm before the corner and the rest is cut by hand.",
+                "Kept to its real outline and cut from the DXF: it is not in the straight-cut list, and the blade run-out along its own edges was NOT checked.",
+                "The outline was NOT checked for manufacturability."
+              ]
+            },
+            {
+              "code": "V-02",
+              "instance": 1,
+              "x_mm": 1400.0,
+              "y_mm": 1450.0,
+              "length_mm": 1500.0,
+              "width_mm": 500.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": true,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [
+                "vein_locked"
+              ],
+              "warnings": []
+            },
+            {
+              "code": "FL-41",
+              "instance": 1,
+              "x_mm": -15.1,
+              "y_mm": 903.5,
+              "length_mm": 3040.0,
+              "width_mm": 450.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 24.9,
+              "needs_approval": true,
+              "flags": [
+                "outside_usable",
+                "needs_approval"
+              ],
+              "warnings": [
+                "Reaches 24.9 mm past the usable area: needs approval."
+              ]
+            },
+            {
+              "code": "FL-42",
+              "instance": 1,
+              "x_mm": 1303.5,
+              "y_mm": 0.0,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "FL-42",
+              "instance": 2,
+              "x_mm": 1907.0,
+              "y_mm": 0.0,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "FL-42",
+              "instance": 3,
+              "x_mm": 1303.5,
+              "y_mm": 403.5,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                -1.75
+              ],
+              "end_mm": [
+                3050.0,
+                -1.75
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2"
+              ]
+            },
+            {
+              "order": 2,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                901.75
+              ],
+              "end_mm": [
+                3050.0,
+                901.75
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "FL-41#1"
+              ]
+            },
+            {
+              "order": 3,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                1355.25
+              ],
+              "end_mm": [
+                3050.0,
+                1355.25
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "FL-41#1"
+              ]
+            },
+            {
+              "order": 4,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                1448.25
+              ],
+              "end_mm": [
+                3050.0,
+                1448.25
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 5,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                1951.75
+              ],
+              "end_mm": [
+                3050.0,
+                1951.75
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 6,
+              "orientation": "vertical",
+              "start_mm": [
+                -16.85,
+                -18.0
+              ],
+              "end_mm": [
+                -16.85,
+                2020.0
+              ],
+              "length_mm": 2038.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "FL-41#1"
+              ]
+            },
+            {
+              "order": 7,
+              "orientation": "vertical",
+              "start_mm": [
+                3026.65,
+                -18.0
+              ],
+              "end_mm": [
+                3026.65,
+                2020.0
+              ],
+              "length_mm": 2038.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "FL-41#1"
+              ]
+            },
+            {
+              "order": 8,
+              "orientation": "horizontal",
+              "start_mm": [
+                1303.5,
+                401.75
+              ],
+              "end_mm": [
+                3050.0,
+                401.75
+              ],
+              "length_mm": 1746.5,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 9,
+              "orientation": "horizontal",
+              "start_mm": [
+                1303.5,
+                805.25
+              ],
+              "end_mm": [
+                3050.0,
+                805.25
+              ],
+              "length_mm": 1746.5,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 10,
+              "orientation": "vertical",
+              "start_mm": [
+                1301.75,
+                -18.0
+              ],
+              "end_mm": [
+                1301.75,
+                803.5
+              ],
+              "length_mm": 821.5,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 11,
+              "orientation": "vertical",
+              "start_mm": [
+                1905.25,
+                -18.0
+              ],
+              "end_mm": [
+                1905.25,
+                803.5
+              ],
+              "length_mm": 821.5,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 12,
+              "orientation": "vertical",
+              "start_mm": [
+                1398.25,
+                1450.0
+              ],
+              "end_mm": [
+                1398.25,
+                2020.0
+              ],
+              "length_mm": 570.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 13,
+              "orientation": "vertical",
+              "start_mm": [
+                2901.75,
+                1450.0
+              ],
+              "end_mm": [
+                2901.75,
+                2020.0
+              ],
+              "length_mm": 570.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 14,
+              "orientation": "vertical",
+              "start_mm": [
+                2508.75,
+                -18.0
+              ],
+              "end_mm": [
+                2508.75,
+                400.0
+              ],
+              "length_mm": 418.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "FL-42#2"
+              ]
+            }
+          ],
+          "offcuts": [
+            {
+              "x_mm": 0.0,
+              "y_mm": 1450.0,
+              "length_mm": 1396.5,
+              "width_mm": 500.0,
+              "area_m2": 0.69825,
+              "classification": "sample",
+              "contains_defect": true
+            },
+            {
+              "x_mm": 1907.0,
+              "y_mm": 500.0,
+              "length_mm": 1093.0,
+              "width_mm": 303.5,
+              "area_m2": 0.331726,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 600.0,
+              "y_mm": 0.0,
+              "length_mm": 700.0,
+              "width_mm": 400.0,
+              "area_m2": 0.28,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2510.5,
+              "y_mm": 0.0,
+              "length_mm": 489.5,
+              "width_mm": 400.0,
+              "area_m2": 0.1958,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1400.0,
+              "y_mm": 1357.0,
+              "length_mm": 1500.0,
+              "width_mm": 89.5,
+              "area_m2": 0.13425,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 1357.0,
+              "length_mm": 1396.5,
+              "width_mm": 89.5,
+              "area_m2": 0.124987,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1907.0,
+              "y_mm": 807.0,
+              "length_mm": 1093.0,
+              "width_mm": 93.0,
+              "area_m2": 0.101649,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 100.0,
+              "width_mm": 900.0,
+              "area_m2": 0.09,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 600.0,
+              "y_mm": 403.5,
+              "length_mm": 700.0,
+              "width_mm": 96.5,
+              "area_m2": 0.06755,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1907.0,
+              "y_mm": 403.5,
+              "length_mm": 600.0,
+              "width_mm": 96.5,
+              "area_m2": 0.0579,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1303.5,
+              "y_mm": 807.0,
+              "length_mm": 600.0,
+              "width_mm": 93.0,
+              "area_m2": 0.0558,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 100.0,
+              "y_mm": 0.0,
+              "length_mm": 500.0,
+              "width_mm": 100.0,
+              "area_m2": 0.05,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2903.5,
+              "y_mm": 1450.0,
+              "length_mm": 96.5,
+              "width_mm": 500.0,
+              "area_m2": 0.04825,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2510.5,
+              "y_mm": 403.5,
+              "length_mm": 489.5,
+              "width_mm": 96.5,
+              "area_m2": 0.047237,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2903.5,
+              "y_mm": 1357.0,
+              "length_mm": 96.5,
+              "width_mm": 89.5,
+              "area_m2": 0.008637,
+              "classification": "sample",
+              "contains_defect": false
+            }
+          ],
+          "defects": [
+            {
+              "id": "def-41",
+              "type": "blue",
+              "action": "avoid",
+              "x_mm": 60.0,
+              "y_mm": 1810.0,
+              "length_mm": 200.0,
+              "width_mm": 150.0,
+              "size_known": true
+            },
+            {
+              "id": "def-42",
+              "type": "resin",
+              "action": "show",
+              "x_mm": 300.0,
+              "y_mm": 300.0,
+              "length_mm": 0.0,
+              "width_mm": 0.0,
+              "size_known": false
+            }
+          ],
+          "used_area_m2": 3.518,
+          "usable_area_m2": 6.0,
+          "waste_pct": 41.37,
+          "shared_cuts": 4,
+          "cuts_stopping_inside": 7,
+          "run_out_clashes": 3,
+          "pieces_outside_usable": 1,
+          "warnings": [
+            "The slab is cracked but released for cutting (status 'cracked_ok'): check where the crack runs.",
+            "The slab carries a plus mark (note only).",
+            "Piece V-01#1 lies over defect 'def-42' (resin): allowed, to be repaired or accepted. The size of the damage is not known - please measure it.",
+            "3 cut end(s) on this slab run into a piece within the 100 mm blade run-out. This is a warning until the run-out is confirmed at the machine."
+          ]
+        }
+      ],
+      "unplaced": [],
+      "unused_slab_ids": [
+        "os-slab-4002",
+        "os-slab-4003"
+      ],
+      "check": {
+        "passed": true,
+        "errors": [],
+        "warnings": [
+          {
+            "rule": "slab_status",
+            "slab_id": "os-slab-4001",
+            "pieces": [],
+            "message": "Slab 'os-slab-4001' is cracked but released for cutting: check where the crack runs."
+          },
+          {
+            "rule": "avoid_defects",
+            "slab_id": "os-slab-4001",
+            "pieces": [
+              "V-01#1"
+            ],
+            "message": "Piece V-01#1 on slab 'os-slab-4001' lies over defect 'def-42' (resin): allowed, to be repaired or accepted. The size of the damage is not known - please measure it."
+          },
+          {
+            "rule": "outside_usable",
+            "slab_id": "os-slab-4001",
+            "pieces": [
+              "FL-41#1"
+            ],
+            "message": "Piece FL-41#1 reaches 24.9 mm past the usable area of slab 'os-slab-4001' (3000 x 2000 mm): it stays on the stone, but needs approval."
+          },
+          {
+            "rule": "run_out_clear",
+            "slab_id": "os-slab-4001",
+            "pieces": [
+              "V-01#1"
+            ],
+            "message": "Cut 9 on slab 'os-slab-4001' stops inside the slab and the blade would run on into piece(s) V-01#1: less than 100 mm of clear run-out beyond its start. (Warning until the run-out is confirmed at the machine.)"
+          },
+          {
+            "rule": "run_out_clear",
+            "slab_id": "os-slab-4001",
+            "pieces": [
+              "FL-41#1"
+            ],
+            "message": "Cut 12 on slab 'os-slab-4001' stops inside the slab and the blade would run on into piece(s) FL-41#1: less than 100 mm of clear run-out beyond its start. (Warning until the run-out is confirmed at the machine.)"
+          },
+          {
+            "rule": "run_out_clear",
+            "slab_id": "os-slab-4001",
+            "pieces": [
+              "FL-41#1"
+            ],
+            "message": "Cut 13 on slab 'os-slab-4001' stops inside the slab and the blade would run on into piece(s) FL-41#1: less than 100 mm of clear run-out beyond its start. (Warning until the run-out is confirmed at the machine.)"
+          }
+        ],
+        "checks_run": [
+          "every_piece_once",
+          "slab_status",
+          "slab_assignment",
+          "slab_group",
+          "pattern",
+          "vein_locked",
+          "sizes_unchanged",
+          "on_stone",
+          "outside_usable",
+          "no_overlap",
+          "blade_gap",
+          "avoid_defects",
+          "cuts_cover_pieces",
+          "cuts_clear_of_pieces",
+          "run_out_clear",
+          "edge_to_edge_claims",
+          "offcuts",
+          "figures",
+          "approved"
+        ],
+        "not_checked": [
+          "min_piece_side_mm",
+          "max_cut_length_mm",
+          "min_piece_width_by_material_mm.marble",
+          "min_piece_width_by_material_mm.other",
+          "max_outside_usable_mm",
+          "manufacturability of non-rectangular outlines (inside corners, curves)",
+          "blade run-out along the edges of pieces that are cut from a DXF outline",
+          "whether a piece is on the stone, for slabs sent without a stone outline"
+        ]
+      }
+    },
+    {
+      "objective": "largest_offcut",
+      "also_best_for": [],
+      "approved": false,
+      "stays_inside_usable": true,
+      "outside_usable_reason": "",
+      "figures": {
+        "pieces_placed": 5,
+        "pieces_not_placed": 1,
+        "slabs_used": 1,
+        "used_area_m2": 2.15,
+        "slab_area_m2": 6.0,
+        "waste_pct": 64.17,
+        "scrap_area_m2": 3.85,
+        "largest_offcut_m2": 1.35,
+        "cuts": 10,
+        "shared_cuts": 4,
+        "cuts_stopping_inside": 7,
+        "total_cut_length_m": 14.19,
+        "run_out_clashes": 0,
+        "usable_area_m2": 6.0,
+        "usable_area_used_pct": 35.83,
+        "pieces_outside_usable": 0,
+        "pieces_needing_approval": 0
+      },
+      "slabs": [
+        {
+          "slab_id": "os-slab-4001",
+          "serial": "DEMO-0004-01",
+          "length_mm": 3000.0,
+          "width_mm": 2000.0,
+          "ownership": "company",
+          "material": "marble",
+          "status": "cracked_ok",
+          "slab_group": "vein-A",
+          "plus_mark": true,
+          "stone_outline_mm": [
+            [
+              -25.0,
+              -10.0
+            ],
+            [
+              1500.0,
+              -18.0
+            ],
+            [
+              3045.0,
+              -8.0
+            ],
+            [
+              3038.0,
+              1000.0
+            ],
+            [
+              3050.0,
+              2012.0
+            ],
+            [
+              1500.0,
+              2020.0
+            ],
+            [
+              -15.0,
+              2010.0
+            ],
+            [
+              -30.0,
+              1000.0
+            ]
+          ],
+          "pieces": [
+            {
+              "code": "V-01",
+              "instance": 1,
+              "x_mm": 100.0,
+              "y_mm": 100.0,
+              "length_mm": 1200.0,
+              "width_mm": 800.0,
+              "rotation_deg": 0,
+              "outline_mm": [
+                [
+                  100.0,
+                  900.0
+                ],
+                [
+                  1300.0,
+                  900.0
+                ],
+                [
+                  1300.0,
+                  500.0
+                ],
+                [
+                  600.0,
+                  500.0
+                ],
+                [
+                  600.0,
+                  100.0
+                ],
+                [
+                  100.0,
+                  100.0
+                ]
+              ],
+              "cut_whole": false,
+              "vein_locked": true,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [
+                "needs_dxf",
+                "inside_corner",
+                "hand_finish",
+                "vein_locked"
+              ],
+              "warnings": [
+                "1 inside corner(s) at 90 degrees: the saw stops 70 mm before the corner and the rest is cut by hand.",
+                "Kept to its real outline and cut from the DXF: it is not in the straight-cut list, and the blade run-out along its own edges was NOT checked.",
+                "The outline was NOT checked for manufacturability."
+              ]
+            },
+            {
+              "code": "V-02",
+              "instance": 1,
+              "x_mm": 1400.0,
+              "y_mm": 1450.0,
+              "length_mm": 1500.0,
+              "width_mm": 500.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": true,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [
+                "vein_locked"
+              ],
+              "warnings": []
+            },
+            {
+              "code": "FL-42",
+              "instance": 1,
+              "x_mm": 1303.5,
+              "y_mm": 0.0,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "FL-42",
+              "instance": 2,
+              "x_mm": 1907.0,
+              "y_mm": 0.0,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "FL-42",
+              "instance": 3,
+              "x_mm": 700.0,
+              "y_mm": 0.0,
+              "length_mm": 600.0,
+              "width_mm": 400.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "flags": [],
+              "warnings": []
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                -1.75
+              ],
+              "end_mm": [
+                3050.0,
+                -1.75
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 2,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                1448.25
+              ],
+              "end_mm": [
+                3050.0,
+                1448.25
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 3,
+              "orientation": "horizontal",
+              "start_mm": [
+                -30.0,
+                1951.75
+              ],
+              "end_mm": [
+                3050.0,
+                1951.75
+              ],
+              "length_mm": 3080.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 4,
+              "orientation": "horizontal",
+              "start_mm": [
+                700.0,
+                401.75
+              ],
+              "end_mm": [
+                3050.0,
+                401.75
+              ],
+              "length_mm": 2350.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 5,
+              "orientation": "vertical",
+              "start_mm": [
+                1398.25,
+                1450.0
+              ],
+              "end_mm": [
+                1398.25,
+                1950.0
+              ],
+              "length_mm": 500.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 6,
+              "orientation": "vertical",
+              "start_mm": [
+                2901.75,
+                1450.0
+              ],
+              "end_mm": [
+                2901.75,
+                1950.0
+              ],
+              "length_mm": 500.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "V-02#1"
+              ]
+            },
+            {
+              "order": 7,
+              "orientation": "vertical",
+              "start_mm": [
+                698.25,
+                0.0
+              ],
+              "end_mm": [
+                698.25,
+                400.0
+              ],
+              "length_mm": 400.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 8,
+              "orientation": "vertical",
+              "start_mm": [
+                1301.75,
+                0.0
+              ],
+              "end_mm": [
+                1301.75,
+                400.0
+              ],
+              "length_mm": 400.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#3"
+              ]
+            },
+            {
+              "order": 9,
+              "orientation": "vertical",
+              "start_mm": [
+                1905.25,
+                0.0
+              ],
+              "end_mm": [
+                1905.25,
+                400.0
+              ],
+              "length_mm": 400.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "FL-42#1",
+                "FL-42#2"
+              ]
+            },
+            {
+              "order": 10,
+              "orientation": "vertical",
+              "start_mm": [
+                2508.75,
+                0.0
+              ],
+              "end_mm": [
+                2508.75,
+                400.0
+              ],
+              "length_mm": 400.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "FL-42#2"
+              ]
+            }
+          ],
+          "offcuts": [
+            {
+              "x_mm": 0.0,
+              "y_mm": 900.0,
+              "length_mm": 3000.0,
+              "width_mm": 450.0,
+              "area_m2": 1.35,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 1450.0,
+              "length_mm": 1396.5,
+              "width_mm": 500.0,
+              "area_m2": 0.69825,
+              "classification": "sample",
+              "contains_defect": true
+            },
+            {
+              "x_mm": 1300.0,
+              "y_mm": 500.0,
+              "length_mm": 1700.0,
+              "width_mm": 400.0,
+              "area_m2": 0.68,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2510.5,
+              "y_mm": 0.0,
+              "length_mm": 489.5,
+              "width_mm": 400.0,
+              "area_m2": 0.1958,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1400.0,
+              "y_mm": 1350.0,
+              "length_mm": 1500.0,
+              "width_mm": 96.5,
+              "area_m2": 0.14475,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 1350.0,
+              "length_mm": 1396.5,
+              "width_mm": 96.5,
+              "area_m2": 0.134762,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 100.0,
+              "length_mm": 100.0,
+              "width_mm": 800.0,
+              "area_m2": 0.08,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 696.5,
+              "width_mm": 100.0,
+              "area_m2": 0.06965,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 700.0,
+              "y_mm": 403.5,
+              "length_mm": 600.0,
+              "width_mm": 96.5,
+              "area_m2": 0.0579,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1303.5,
+              "y_mm": 403.5,
+              "length_mm": 600.0,
+              "width_mm": 96.5,
+              "area_m2": 0.0579,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1907.0,
+              "y_mm": 403.5,
+              "length_mm": 600.0,
+              "width_mm": 96.5,
+              "area_m2": 0.0579,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2903.5,
+              "y_mm": 1450.0,
+              "length_mm": 96.5,
+              "width_mm": 500.0,
+              "area_m2": 0.04825,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2510.5,
+              "y_mm": 403.5,
+              "length_mm": 489.5,
+              "width_mm": 96.5,
+              "area_m2": 0.047237,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 600.0,
+              "y_mm": 100.0,
+              "length_mm": 96.5,
+              "width_mm": 300.0,
+              "area_m2": 0.02895,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 600.0,
+              "y_mm": 403.5,
+              "length_mm": 96.5,
+              "width_mm": 96.5,
+              "area_m2": 0.009312,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2903.5,
+              "y_mm": 1350.0,
+              "length_mm": 96.5,
+              "width_mm": 96.5,
+              "area_m2": 0.009312,
+              "classification": "sample",
+              "contains_defect": false
+            }
+          ],
+          "defects": [
+            {
+              "id": "def-41",
+              "type": "blue",
+              "action": "avoid",
+              "x_mm": 60.0,
+              "y_mm": 1810.0,
+              "length_mm": 200.0,
+              "width_mm": 150.0,
+              "size_known": true
+            },
+            {
+              "id": "def-42",
+              "type": "resin",
+              "action": "show",
+              "x_mm": 300.0,
+              "y_mm": 300.0,
+              "length_mm": 0.0,
+              "width_mm": 0.0,
+              "size_known": false
+            }
+          ],
+          "used_area_m2": 2.15,
+          "usable_area_m2": 6.0,
+          "waste_pct": 64.17,
+          "shared_cuts": 4,
+          "cuts_stopping_inside": 7,
+          "run_out_clashes": 0,
+          "pieces_outside_usable": 0,
+          "warnings": [
+            "The slab is cracked but released for cutting (status 'cracked_ok'): check where the crack runs.",
+            "The slab carries a plus mark (note only).",
+            "Piece V-01#1 lies over defect 'def-42' (resin): allowed, to be repaired or accepted. The size of the damage is not known - please measure it."
+          ]
+        }
+      ],
+      "unplaced": [
+        {
+          "code": "FL-41",
+          "instance": 1,
+          "length_mm": 3040.0,
+          "width_mm": 450.0,
+          "slab_id": null,
+          "reason": "The piece (3040 x 450 mm) is larger than every slab of group 'vein-A' (the largest usable area is 3000 x 2000 mm, slab 'os-slab-4001')."
+        }
+      ],
+      "unused_slab_ids": [
+        "os-slab-4002",
+        "os-slab-4003"
+      ],
+      "check": {
+        "passed": true,
+        "errors": [],
+        "warnings": [
+          {
+            "rule": "slab_status",
+            "slab_id": "os-slab-4001",
+            "pieces": [],
+            "message": "Slab 'os-slab-4001' is cracked but released for cutting: check where the crack runs."
+          },
+          {
+            "rule": "avoid_defects",
+            "slab_id": "os-slab-4001",
+            "pieces": [
+              "V-01#1"
+            ],
+            "message": "Piece V-01#1 on slab 'os-slab-4001' lies over defect 'def-42' (resin): allowed, to be repaired or accepted. The size of the damage is not known - please measure it."
+          }
+        ],
+        "checks_run": [
+          "every_piece_once",
+          "slab_status",
+          "slab_assignment",
+          "slab_group",
+          "pattern",
+          "vein_locked",
+          "sizes_unchanged",
+          "on_stone",
+          "outside_usable",
+          "no_overlap",
+          "blade_gap",
+          "avoid_defects",
+          "cuts_cover_pieces",
+          "cuts_clear_of_pieces",
+          "run_out_clear",
+          "edge_to_edge_claims",
+          "offcuts",
+          "figures",
+          "approved"
+        ],
+        "not_checked": [
+          "min_piece_side_mm",
+          "max_cut_length_mm",
+          "min_piece_width_by_material_mm.marble",
+          "min_piece_width_by_material_mm.other",
+          "max_outside_usable_mm",
+          "manufacturability of non-rectangular outlines (inside corners, curves)",
+          "blade run-out along the edges of pieces that are cut from a DXF outline",
+          "whether a piece is on the stone, for slabs sent without a stone outline"
+        ]
+      }
+    }
+  ],
+  "rules_used": {
+    "edge_trim_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Slab sizes sent by the OS are already the usable size.",
+      "value": 0.0
+    },
+    "blade_width_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Pieces that share one straight cut line are separated by the blade only. Factory range 3.25-3.5 mm. No gap at the slab edge.",
+      "value": 3.5
+    },
+    "run_out_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "The blade runs this far past the end of a cut. That strip, one blade wide, should not touch any piece. It may cross waste, a cut line or the slab edge. A WARNING (clashes are counted per slab) until it is confirmed at the machine; set kind to never_break to make it a hard rule again.",
+      "value": 100.0
+    },
+    "pieces_can_be_moved_between_cuts": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "Pieces stay where they are until the whole slab is finished.",
+      "value": false
+    },
+    "allow_rotation_90": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "A piece can switch this off for itself with can_rotate: false.",
+      "value": true
+    },
+    "min_piece_side_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "",
+      "value": null
+    },
+    "max_cut_length_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "",
+      "value": null
+    },
+    "inside_corner_stop_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "The saw stops this far before a 90-degree inside corner; the rest is cut by hand.",
+      "value": 70.0
+    },
+    "min_piece_width_by_material_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Narrower pieces get a warning. None = not set for that material.",
+      "value": {
+        "marble": null,
+        "granite": 40.0,
+        "quartzite": 70.0,
+        "other": null
+      }
+    },
+    "long_piece_length_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Placeholder. Pieces longer than this get the narrow-piece check.",
+      "value": 1000.0
+    },
+    "long_piece_margin_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Placeholder. A long piece within this distance of its minimum width gets a warning, because long narrow pieces break.",
+      "value": 50.0
+    },
+    "company_offcut_min_mm": {
+      "unit": "mm x mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Company stone is kept as stock only if BOTH sides are strictly over.",
+      "value": [
+        1200.0,
+        600.0
+      ]
+    },
+    "customer_offcut_min_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Customer stone is returned only if the SHORT side is strictly over.",
+      "value": 200.0
+    },
+    "min_offcut_listed_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Leftover strips with a short side below this are counted as waste but not listed one by one.",
+      "value": 50.0
+    },
+    "cutting_tolerance_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "From the approved floor drawing. Used only when COMPARING sizes and positions (does this piece match what was asked, is it inside the usable area, is it on the stone). Never used to shrink a piece.",
+      "value": 3.0
+    },
+    "max_outside_usable_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "How far a piece may reach past the usable rectangle. Not set = limited only by the stone outline. A piece never leaves the stone outline, whatever this says.",
+      "value": null
+    },
+    "outside_usable_no_approval_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "A piece that reaches past the usable rectangle by no more than this needs no approval, provided the stone outline is known and the piece stays on the stone.",
+      "value": 10.0
+    }
+  },
+  "unconfirmed_rules": [
+    "run_out_mm",
+    "pieces_can_be_moved_between_cuts",
+    "allow_rotation_90",
+    "min_piece_side_mm",
+    "max_cut_length_mm",
+    "inside_corner_stop_mm",
+    "min_piece_width_by_material_mm",
+    "long_piece_length_mm",
+    "long_piece_margin_mm",
+    "min_offcut_listed_mm",
+    "cutting_tolerance_mm",
+    "max_outside_usable_mm",
+    "outside_usable_no_approval_mm"
+  ],
+  "rules_not_checked": [
+    "min_piece_side_mm",
+    "max_cut_length_mm",
+    "min_piece_width_by_material_mm.marble",
+    "min_piece_width_by_material_mm.other",
+    "max_outside_usable_mm"
+  ],
+  "warnings": [
+    "Slab 'os-slab-4001': Defect 'def-42' (resin) marks a point; the size of the damage is not known and was NOT guessed. Please measure it. Until then only the point itself is used: a piece over the marked point gets a warning.",
+    "Slab 'os-slab-4001' is cracked but released for cutting (status 'cracked_ok'): check where the crack runs.",
+    "Slab 'os-slab-4001' carries a plus mark. This is a note only: damaged areas come from the defects and the stone outline.",
+    "Slab 'os-slab-4003' is not cleared (status 'not_cleared'), so it is NOT used."
+  ],
+  "notes": [
+    "Every option is a suggestion: approved is always false. The engine never approves a plan.",
+    "Positions are the bottom-left corner of each piece, in mm from the slab's bottom-left corner; x runs along the slab length.",
+    "Neighbouring pieces are separated by the blade only: no joint and no extra gap.",
+    "A piece with an outline is kept to that outline and cut from the DXF, unless cut_whole is true: then its full rectangle is sawn out and the outline is shaped later. Outlines are not checked for manufacturability.",
+    "Blade run-out clashes are warnings (counted per slab) while the run_out_mm rule is of kind 'prefer'; set its kind to 'never_break' to make them errors.",
+    "Cut start and end points are the centre line of the blade."
+  ]
+}

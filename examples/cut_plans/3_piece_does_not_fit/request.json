@@ -6,7 +6,8 @@
       "length_cm": 280,
       "width_cm": 160,
       "ownership": "company",
-      "material": "quartzite"
+      "material": "quartzite",
+      "status": "ok_to_cut"
     },
     {
       "slab_id": "os-slab-3002",
@@ -14,7 +15,8 @@
       "length_cm": 150,
       "width_cm": 90,
       "ownership": "company",
-      "material": "quartzite"
+      "material": "quartzite",
+      "status": "ok_to_cut"
     }
   ],
   "pieces": [

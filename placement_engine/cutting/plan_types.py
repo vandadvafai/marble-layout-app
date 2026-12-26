@@ -21,6 +21,14 @@ class DefectSpec:
     y: float
     w: float  # along the slab length
     h: float  # along the slab width
+    # False = a sticker marking a POINT (x, y); the size of the damage is
+    # not known and is never guessed (w and h are then 0).
+    size_known: bool = True
+
+
+# A slab may only be cut with one of these statuses. "not_cleared" or no
+# status at all means: never use it.
+CLEARED_STATUSES = ("ok_to_cut", "cracked_ok", "checked_ok")
 
 
 @dataclass(frozen=True)
@@ -34,6 +42,18 @@ class SlabSpec:
     material: str = "other"
     finish: str = ""
     defects: tuple[DefectSpec, ...] = ()
+    status: Optional[str] = None
+    # Vein direction / pattern family. A piece with a ``required_group``
+    # may only be cut from a slab with the same ``slab_group``.
+    slab_group: Optional[str] = None
+    plus_mark: bool = False
+    # The real stone edge in slab coordinates (it may reach past the
+    # usable rectangle, so points can be negative). ``None`` = unknown.
+    outline: Optional[tuple[tuple[float, float], ...]] = None
+
+    @property
+    def cleared(self) -> bool:
+        return self.status in CLEARED_STATUSES
 
 
 @dataclass(frozen=True)
@@ -50,6 +70,23 @@ class PieceSpec:
     # its length x width box. ``None`` for a plain rectangle.
     outline: Optional[tuple[tuple[float, float], ...]] = None
     has_curved_edges: bool = False
+    required_group: Optional[str] = None
+    # True = cut the full length x width rectangle; the outline is shaped
+    # later. False = the real outline is what the piece reserves.
+    cut_whole: bool = False
+    # Vein-locked pieces keep their slab, position and rotation. The
+    # position is the bottom-left corner of the piece's bounding
+    # rectangle AS PLACED, in slab coordinates.
+    vein_locked: bool = False
+    locked_x: Optional[float] = None
+    locked_y: Optional[float] = None
+    locked_rotation: int = 0
+
+    @property
+    def needs_straight_cuts(self) -> bool:
+        """Rectangles and cut-whole pieces are sawn out along their
+        rectangle; a piece kept to its real outline is cut from the DXF."""
+        return self.outline is None or self.cut_whole
 
     @property
     def key(self) -> str:
@@ -68,3 +105,4 @@ class Job:
     slabs: list[SlabSpec] = field(default_factory=list)
     pieces: list[PieceSpec] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    pattern: str = "random"

@@ -1,0 +1,150 @@
+{
+  "pattern": "vein_matched",
+  "slabs": [
+    {
+      "slab_id": "os-slab-4001",
+      "serial": "DEMO-0004-01",
+      "length_cm": 300,
+      "width_cm": 200,
+      "thickness_cm": 2,
+      "ownership": "company",
+      "material": "marble",
+      "finish": "polished",
+      "status": "cracked_ok",
+      "slab_group": "vein-A",
+      "plus_mark": true,
+      "outline_mm": [
+        [
+          -25,
+          -10
+        ],
+        [
+          1500,
+          -18
+        ],
+        [
+          3045,
+          -8
+        ],
+        [
+          3038,
+          1000
+        ],
+        [
+          3050,
+          2012
+        ],
+        [
+          1500,
+          2020
+        ],
+        [
+          -15,
+          2010
+        ],
+        [
+          -30,
+          1000
+        ]
+      ],
+      "defects": [
+        {
+          "id": "def-41",
+          "type": "blue",
+          "x": 0.02,
+          "y": 0.02,
+          "length_cm": 20,
+          "width_cm": 15
+        },
+        {
+          "id": "def-42",
+          "type": "resin",
+          "x": 0.1,
+          "y": 0.85
+        }
+      ]
+    },
+    {
+      "slab_id": "os-slab-4002",
+      "serial": "DEMO-0004-02",
+      "length_cm": 300,
+      "width_cm": 200,
+      "ownership": "company",
+      "material": "marble",
+      "status": "ok_to_cut",
+      "slab_group": "vein-A"
+    },
+    {
+      "slab_id": "os-slab-4003",
+      "serial": "DEMO-0004-03",
+      "length_cm": 300,
+      "width_cm": 200,
+      "ownership": "company",
+      "material": "marble",
+      "status": "not_cleared",
+      "slab_group": "vein-A"
+    }
+  ],
+  "pieces": [
+    {
+      "code": "V-01",
+      "length_cm": 120,
+      "width_cm": 80,
+      "outline": [
+        [
+          0,
+          0
+        ],
+        [
+          120,
+          0
+        ],
+        [
+          120,
+          40
+        ],
+        [
+          50,
+          40
+        ],
+        [
+          50,
+          80
+        ],
+        [
+          0,
+          80
+        ]
+      ],
+      "slab_id": "os-slab-4001",
+      "vein_locked": true,
+      "x_mm": 100,
+      "y_mm": 100,
+      "rotation_deg": 0
+    },
+    {
+      "code": "V-02",
+      "length_cm": 150,
+      "width_cm": 50,
+      "slab_id": "os-slab-4001",
+      "vein_locked": true,
+      "x_mm": 1400,
+      "y_mm": 1450,
+      "rotation_deg": 0
+    },
+    {
+      "code": "FL-41",
+      "length_cm": 304,
+      "width_cm": 45,
+      "required_group": "vein-A",
+      "can_rotate": false
+    },
+    {
+      "code": "FL-42",
+      "quantity": 3,
+      "length_cm": 60,
+      "width_cm": 40,
+      "required_group": "vein-A"
+    }
+  ]
+}

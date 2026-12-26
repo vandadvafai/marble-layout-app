@@ -1,20 +1,27 @@
 """Cut-plan suggestions: several ways to cut a list of pieces from slabs.
 
 Built on the same rectangular-split idea as ``build_cutting_plan`` (place
-a piece in the corner of a free rectangle, split what is left into two
-rectangles), extended with:
+a piece in the corner of a free rectangle, split what is left), extended
+with:
 
-* the blade between neighbouring pieces, an edge trim and 90-degree
-  rotation;
-* both ways of splitting the leftover rectangle and several piece orders;
-* slab pinning (a piece with a ``slab_id`` never leaves that slab);
-* defects marked "avoid";
-* the blade run-out rule — a rectangular split is NOT enough by itself,
-  because a cut that stops at an earlier cut line still runs on into
-  whatever lies beyond it. Every placement is tested for that.
+* the blade between neighbouring pieces (and nothing else: no joint, no
+  extra gap), an edge trim and 90-degree rotation;
+* both ways of splitting the leftover rectangle, a third way that keeps
+  every largest free rectangle ("maxrects"), and several piece orders;
+* slab pinning, slab groups (vein direction / pattern), slab status;
+* vein-locked pieces, which keep their slab, position and rotation — the
+  engine only fills the space that is left around them;
+* defects (blue = never, resin = allowed with a warning) and the real
+  stone outline;
+* the blade run-out rule. While it is a warning, plans are built both
+  ways — keeping the run-out clear, and packing tight and counting the
+  clashes. As a hard rule only the first kind is built;
+* going past the usable rectangle, only on stone that is really there,
+  and only offered when it saves a slab or places one more piece.
 
 Every option is verified by the independent checker
-(``placement_engine.cutting.checker``) before it is returned.
+(``placement_engine.cutting.checker``) before it is returned. Every
+option is a SUGGESTION: ``approved`` is always false.
 """
 
 from __future__ import annotations
@@ -22,15 +29,19 @@ from __future__ import annotations
 import math
 from typing import Optional, Sequence
 
+from shapely.geometry import Point, box
+
 from placement_engine.cutting import checker
 from placement_engine.cutting.cuts import (
+    CLASH,
     EPS,
     POLICIES,
+    TOO_CLOSE,
     CutSeg,
     band_key,
     derive_cuts,
     piece_sides,
-    placement_clear,
+    placement_state,
 )
 from placement_engine.cutting.offcuts import (
     REUSABLE,
@@ -50,10 +61,23 @@ from placement_engine.cutting.plan_models import (
 )
 from placement_engine.cutting.plan_types import PieceSpec, SlabSpec, piece_key
 from placement_engine.cutting.rules import CuttingRules
+from placement_engine.cutting.shapes import (
+    Bounds,
+    cover_rects,
+    extended_bounds,
+    footprint,
+    off_stone_distance,
+    outside_distance,
+    placed_outline,
+    polygon_of,
+    reserved_shape,
+)
 
 Rect = tuple[float, float, float, float]
 
 OBJECTIVES = ("least_waste", "largest_offcut", "fewest_cuts")
+OBJECTIVE_OUTSIDE = "outside_usable_area"
+PATTERNS_SUPPORTED = ("random", "fixed", "vein_matched")
 
 # Free rectangles thinner than this are numerical dust, not stone.
 _MIN_FREE_MM = 1.0
@@ -63,13 +87,84 @@ _MAX_CHECK_TRIES = 6
 FLAG_INSIDE_CORNER = "inside_corner"
 FLAG_HAND_FINISH = "hand_finish"
 FLAG_WATERJET = "waterjet"
+FLAG_NEEDS_DXF = "needs_dxf"
+FLAG_CUT_WHOLE = "cut_whole"
+FLAG_VEIN_LOCKED = "vein_locked"
+FLAG_OUTSIDE = "outside_usable"
+FLAG_NEEDS_APPROVAL = "needs_approval"
 
 _ORDERS = {
     "area": lambda p: (-(p.length_mm * p.width_mm), -max(p.length_mm, p.width_mm)),
     "long_side": lambda p: (-max(p.length_mm, p.width_mm), -min(p.length_mm, p.width_mm)),
     "short_side": lambda p: (-min(p.length_mm, p.width_mm), -max(p.length_mm, p.width_mm)),
 }
-_SPLITS = ("auto", "h", "v")
+_SPLITS = ("auto", "h", "v", "maxrects")
+
+
+class PatternNotSupported(ValueError):
+    """The requested pattern is known but not built yet."""
+
+
+# ---------------------------------------------------------------------------
+# Slab geometry (the same for every variant)
+# ---------------------------------------------------------------------------
+
+
+class _SlabGeo:
+    """What a slab offers: the usable rectangle, the real stone (when
+    known), how far the usable rectangle can be pushed out on the stone,
+    and the cutting frame the saw runs across."""
+
+    def __init__(self, spec: SlabSpec, rules: CuttingRules) -> None:
+        trim = rules.trim
+        self.spec = spec
+        self.usable: Bounds = (
+            trim, trim, spec.length_mm - trim, spec.width_mm - trim,
+        )
+        self.stone = polygon_of(spec.outline) if spec.outline else None
+        self.extended: Bounds = self.usable
+        self.frame: Bounds = (0.0, 0.0, spec.length_mm, spec.width_mm)
+        self.air_inside: list[Rect] = []
+        self.air_outside: list[Rect] = []
+        if self.stone is not None and self.usable_ok:
+            self.extended = extended_bounds(
+                self.stone, self.usable, rules.max_outside_usable_mm.value,
+            )
+            sb = self.stone.bounds
+            self.frame = (
+                min(sb[0], self.extended[0]), min(sb[1], self.extended[1]),
+                max(sb[2], self.extended[2]), max(sb[3], self.extended[3]),
+            )
+            self.air_inside = self._air(self.usable)
+            self.air_outside = self._air(self.extended)
+        self.avoid_rects: list[Rect] = [
+            (d.x, d.y, d.w, d.h) for d in spec.defects
+            if d.action == "avoid" and d.size_known
+        ]
+        self.avoid_points: list[tuple[float, float]] = [
+            (d.x, d.y) for d in spec.defects
+            if d.action == "avoid" and not d.size_known
+        ]
+
+    @property
+    def usable_ok(self) -> bool:
+        return self.usable[2] > self.usable[0] and self.usable[3] > self.usable[1]
+
+    @property
+    def has_room_outside(self) -> bool:
+        return self.extended != self.usable
+
+    def _air(self, work: Bounds) -> list[Rect]:
+        """Parts of the work rectangle where there is no stone."""
+        area = box(*work)
+        if self.stone.buffer(0.01).contains(area):
+            return []
+        return cover_rects(area.difference(self.stone))
+
+    def usable_area_mm2(self) -> float:
+        if not self.usable_ok:
+            return 0.0
+        return (self.usable[2] - self.usable[0]) * (self.usable[3] - self.usable[1])
 
 
 # ---------------------------------------------------------------------------
@@ -77,31 +172,156 @@ _SPLITS = ("auto", "h", "v")
 # ---------------------------------------------------------------------------
 
 
+def _inflate(r: Rect, by: float) -> Rect:
+    return (r[0] - by, r[1] - by, r[2] + 2 * by, r[3] + 2 * by)
+
+
+def _mr_subtract(free: list[Rect], o: Rect) -> list[Rect]:
+    """Take ``o`` out of a list of largest free rectangles."""
+    ox, oy, ow, oh = o
+    ox2, oy2 = ox + ow, oy + oh
+    out: list[Rect] = []
+    changed = False
+    for r in free:
+        rx, ry, rw, rh = r
+        rx2, ry2 = rx + rw, ry + rh
+        if (ox >= rx2 - EPS or ox2 <= rx + EPS
+                or oy >= ry2 - EPS or oy2 <= ry + EPS):
+            out.append(r)
+            continue
+        changed = True
+        if ox - rx >= _MIN_FREE_MM:
+            out.append((rx, ry, ox - rx, rh))
+        if rx2 - ox2 >= _MIN_FREE_MM:
+            out.append((ox2, ry, rx2 - ox2, rh))
+        if oy - ry >= _MIN_FREE_MM:
+            out.append((rx, ry, rw, oy - ry))
+        if ry2 - oy2 >= _MIN_FREE_MM:
+            out.append((rx, oy2, rw, ry2 - oy2))
+    if not changed:
+        return out
+    # Drop rectangles that lie inside another one.
+    uniq = sorted(
+        {tuple(round(v, 6) for v in r) for r in out},
+        key=lambda r: (-(r[2] * r[3]), r[1], r[0]),
+    )
+    keep: list[Rect] = []
+    for r in uniq:
+        if any(
+            k[0] <= r[0] + EPS and k[1] <= r[1] + EPS
+            and k[0] + k[2] >= r[0] + r[2] - EPS
+            and k[1] + k[3] >= r[1] + r[3] - EPS
+            for k in keep
+        ):
+            continue
+        keep.append(r)
+    return keep
+
+
 class _SlabState:
     __slots__ = (
-        "idx", "spec", "ux", "uy", "uw", "uh", "free", "placed", "rects",
-        "sides", "lines", "avoid",
+        "idx", "spec", "geo", "work", "maxrects", "free", "placed", "rects",
+        "sides", "lines", "blockers", "obstacles",
     )
 
-    def __init__(self, idx: int, spec: SlabSpec, trim: float) -> None:
+    def __init__(self, idx: int, geo: _SlabGeo, outside: bool, maxrects: bool) -> None:
         self.idx = idx
-        self.spec = spec
-        self.ux = trim
-        self.uy = trim
-        self.uw = spec.length_mm - 2.0 * trim
-        self.uh = spec.width_mm - 2.0 * trim
-        self.free: list[Rect] = (
-            [(self.ux, self.uy, self.uw, self.uh)]
-            if self.uw > 0 and self.uh > 0 else []
-        )
+        self.geo = geo
+        self.spec = geo.spec
+        self.work: Bounds = geo.extended if outside else geo.usable
+        self.maxrects = maxrects
+        self.free: list[Rect] = []
         # (piece index, x, y, w, h, rotation)
         self.placed: list[tuple[int, float, float, float, float, int]] = []
-        self.rects: list[Rect] = []
+        self.rects: list[Rect] = []       # pieces sawn out along a rectangle
         self.sides: list[list[tuple[str, float, float, float]]] = []
         self.lines: set[tuple[str, float]] = set()
-        self.avoid: list[Rect] = [
-            (d.x, d.y, d.w, d.h) for d in spec.defects if d.action == "avoid"
-        ]
+        self.blockers: list[Rect] = []    # pieces kept to their real outline
+        self.obstacles: list[Rect] = list(
+            geo.air_outside if outside else geo.air_inside
+        )
+
+    @property
+    def work_w(self) -> float:
+        return self.work[2] - self.work[0]
+
+    @property
+    def work_h(self) -> float:
+        return self.work[3] - self.work[1]
+
+    def record(self, pi: int, p: PieceSpec, x: float, y: float, w: float,
+               h: float, rot: int, blade: float) -> list[Rect]:
+        """Note a placed piece. Returns the rectangles it takes."""
+        self.placed.append((pi, x, y, w, h, rot))
+        if p.needs_straight_cuts:
+            rect = (x, y, w, h)
+            sides = piece_sides(rect, self.geo.frame, blade)
+            self.rects.append(rect)
+            self.sides.append(sides)
+            for o, lo, _, _ in sides:
+                self.lines.add(band_key(o, lo))
+            return [rect]
+        cover = cover_rects(reserved_shape(p, x, y, w, h, rot))
+        self.blockers.extend(cover)
+        return cover
+
+    def add_fixed(self, pi: int, p: PieceSpec, x: float, y: float, w: float,
+                  h: float, rot: int, blade: float, spacing: float) -> None:
+        """A vein-locked piece: it is where it is; the free space is
+        whatever is left around it."""
+        for r in self.record(pi, p, x, y, w, h, rot, blade):
+            self.obstacles.append(_inflate(r, spacing))
+
+    def seal(self) -> None:
+        """Work out the free space once the fixed things are known."""
+        wx0, wy0, wx1, wy1 = self.work
+        if wx1 - wx0 <= 0 or wy1 - wy0 <= 0:
+            self.free = []
+            return
+        work: Rect = (wx0, wy0, wx1 - wx0, wy1 - wy0)
+        if not self.obstacles:
+            self.free = [work]
+        elif self.maxrects:
+            free = [work]
+            for o in self.obstacles:
+                free = _mr_subtract(free, o)
+            self.free = free
+        else:
+            self.free = leftover_rectangles(work, self.obstacles, _MIN_FREE_MM)
+
+    def commit(self, fi: int, pi: int, p: PieceSpec, x: float, y: float,
+               pw: float, ph: float, rot: int, split: str, blade: float,
+               spacing: float) -> None:
+        if self.maxrects:
+            self.free = _mr_subtract(self.free, _inflate((x, y, pw, ph), spacing))
+        else:
+            fx, fy, fw, fh = self.free.pop(fi)
+            # The footprint runs from the free rectangle's corner to the
+            # far corner of the piece (an offset strip is lost with it).
+            foot_w = (x - fx) + pw
+            foot_h = (y - fy) + ph
+            right_w = fw - foot_w - spacing
+            top_h = fh - foot_h - spacing
+            opt_h = [
+                (fx + foot_w + spacing, fy, right_w, foot_h),
+                (fx, fy + foot_h + spacing, fw, top_h),
+            ]
+            opt_v = [
+                (fx + foot_w + spacing, fy, right_w, fh),
+                (fx, fy + foot_h + spacing, foot_w, top_h),
+            ]
+            if split == "h":
+                chosen = opt_h
+            elif split == "v":
+                chosen = opt_v
+            else:
+                big_h = max((w * h for _, _, w, h in opt_h if w > 0 and h > 0), default=0.0)
+                big_v = max((w * h for _, _, w, h in opt_v if w > 0 and h > 0), default=0.0)
+                chosen = opt_h if big_h >= big_v else opt_v
+            self.free.extend(
+                r for r in chosen if r[2] >= _MIN_FREE_MM and r[3] >= _MIN_FREE_MM
+            )
+        self.record(pi, p, x, y, pw, ph, rot, blade)
 
 
 def _orientations(p: PieceSpec, rules: CuttingRules) -> list[tuple[float, float, int]]:
@@ -112,158 +332,219 @@ def _orientations(p: PieceSpec, rules: CuttingRules) -> list[tuple[float, float,
     return out
 
 
+def _outside_class(
+    rect: Rect, geo: _SlabGeo, rules: CuttingRules,
+    bounds: Optional[Bounds] = None,
+) -> tuple[float, int]:
+    """``(distance past the usable rectangle, class)``. Class 0 = inside
+    (within the cutting tolerance), 1 = outside but needs no approval,
+    2 = outside and needs approval."""
+    out = outside_distance(
+        bounds or (rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]),
+        geo.usable,
+    )
+    if out <= rules.tolerance + EPS:
+        return out, 0
+    if geo.stone is not None and out <= rules.outside_usable_no_approval_mm.value + EPS:
+        return out, 1
+    return out, 2
+
+
 def _best_candidate(
     states: Sequence[_SlabState],
+    p: PieceSpec,
     orients: Sequence[tuple[float, float, int]],
     rules: CuttingRules,
     spacing: float,
     offsets: bool,
     fresh: bool,
+    keep_clear: bool,
+    large_first: bool = False,
+    outside: bool = False,
 ):
-    """Best placement that passes every hard rule, or ``None``.
+    """Best placement that breaks no hard rule, or ``None``.
+
+    When a new slab has to be opened (``fresh``), the smallest one that
+    takes the piece is opened first, or the largest with ``large_first``.
+    When going past the usable area is allowed (``outside``), slabs whose
+    stone has room to spare are opened first: that is where a slab can
+    be saved.
 
     ``offsets=False`` tries only the corner of each free rectangle.
     ``offsets=True`` also tries positions pushed clear of a neighbour by
-    the blade run-out, or pushed past an "avoid" defect.
+    the blade run-out, or pushed past a defect that must be avoided.
+    ``keep_clear`` refuses any placement whose cuts would run into a
+    piece; without it such a placement is taken only when no clear one of
+    the same kind exists.
     """
     blade = rules.blade
     run_out = rules.run_out
+    tol = rules.tolerance
+    needs_cuts = p.needs_straight_cuts
     cands = []
     for st in states:
-        length, width = st.spec.length_mm, st.spec.width_mm
+        geo = st.geo
+        ux0, uy0 = geo.usable[0], geo.usable[1]
+        wx0, wy0, wx1, wy1 = st.work
+        slab_area = st.spec.length_mm * st.spec.width_mm
+        opening = (
+            (0 if outside and geo.has_room_outside else 1,
+             -slab_area if large_first else slab_area)
+            if fresh else (0, 0.0)
+        )
         for fi, (fx, fy, fw, fh) in enumerate(st.free):
+            # A free rectangle that ends on the edge of the work area may
+            # be overshot by the cutting tolerance: sizes are compared
+            # with it, the piece is never made smaller.
+            slack_x = tol if abs(fx + fw - wx1) <= 1e-3 else 0.0
+            slack_y = tol if abs(fy + fh - wy1) <= 1e-3 else 0.0
             for pw, ph, rot in orients:
-                if pw > fw + EPS or ph > fh + EPS:
+                if pw > fw + slack_x + EPS or ph > fh + slack_y + EPS:
                     continue
+                base_x = {fx, max(fx, ux0)}
+                base_y = {fy, max(fy, uy0)}
+                # Starting on the usable edge may push the far end past
+                # the stone; flush with the far end keeps it on.
+                if max(base_x) + pw > fx + fw + EPS and fw >= pw:
+                    base_x.add(fx + fw - pw)
+                if max(base_y) + ph > fy + fh + EPS and fh >= ph:
+                    base_y.add(fy + fh - ph)
+                xs, ys = set(base_x), set(base_y)
                 if offsets:
-                    xs = {fx}
-                    ys = {fy}
-                    if run_out > spacing:
-                        if fx > st.ux + EPS:
+                    if keep_clear and run_out > spacing:
+                        if fx > wx0 + EPS:
                             xs.add(fx - spacing + run_out)
-                        if fy > st.uy + EPS:
+                        if fy > wy0 + EPS:
                             ys.add(fy - spacing + run_out)
-                    for dx, dy, dw, dh in st.avoid:
+                    for dx, dy, dw, dh in geo.avoid_rects:
                         if fx < dx + dw < fx + fw:
                             xs.add(dx + dw)
                         if fy < dy + dh < fy + fh:
                             ys.add(dy + dh)
-                    positions = [
-                        (x, y) for x in sorted(xs) for y in sorted(ys)
-                        if not (x == fx and y == fy)
-                    ]
-                else:
-                    positions = [(fx, fy)]
-                for x, y in positions:
-                    if x + pw > fx + fw + EPS or y + ph > fy + fh + EPS:
-                        continue
-                    sides = piece_sides((x, y, pw, ph), length, width, blade)
-                    aligned = (4 - len(sides)) + sum(
-                        1 for o, lo, _, _ in sides if band_key(o, lo) in st.lines
-                    )
-                    n_off = (1 if x != fx else 0) + (1 if y != fy else 0)
-                    key = (
-                        (st.spec.length_mm * st.spec.width_mm) if fresh else 0.0,
-                        n_off,
-                        -aligned,
-                        # Stone has a direction: do not turn a piece
-                        # unless turning is what makes it line up or fit.
-                        rot,
-                        round(min(fw - (x - fx) - pw, fh - (y - fy) - ph), 3),
-                        round(fw * fh, 3),
-                        st.idx, y, x,
-                    )
-                    cands.append((key, st, fi, x, y, pw, ph, rot, sides))
+                    for dx, dy in geo.avoid_points:
+                        if fx < dx < fx + fw:
+                            xs.add(dx)
+                        if fy < dy < fy + fh:
+                            ys.add(dy)
+                for x in sorted(xs):
+                    for y in sorted(ys):
+                        n_off = (0 if x in base_x else 1) + (0 if y in base_y else 1)
+                        if offsets and n_off == 0:
+                            continue  # already tried without offsets
+                        if (x + pw > fx + fw + slack_x + EPS
+                                or y + ph > fy + fh + slack_y + EPS):
+                            continue
+                        rect = (x, y, pw, ph)
+                        out_mm, out_class = _outside_class(rect, geo, rules)
+                        sides = (
+                            piece_sides(rect, geo.frame, blade) if needs_cuts else []
+                        )
+                        aligned = (4 - len(sides)) + sum(
+                            1 for o, lo, _, _ in sides if band_key(o, lo) in st.lines
+                        ) if needs_cuts else 0
+                        key = (
+                            opening,
+                            # Stay inside the usable rectangle unless
+                            # going out is what makes the piece fit here.
+                            out_class,
+                            n_off,
+                            # ... and then by as little as possible.
+                            round(out_mm, 1) if out_class else 0.0,
+                            -aligned,
+                            # Stone has a direction: do not turn a piece
+                            # unless turning is what makes it line up or fit.
+                            rot,
+                            round(min(fw - (x - fx) - pw, fh - (y - fy) - ph), 3),
+                            round(fw * fh, 3),
+                            st.idx, y, x,
+                        )
+                        cands.append((key, st, fi, x, y, pw, ph, rot))
     cands.sort(key=lambda c: c[0])
-    for key, st, fi, x, y, pw, ph, rot, sides in cands:
+    fallback = None
+    for cand in cands:
+        key, st, fi, x, y, pw, ph, rot = cand
+        if fallback is not None and key[:3] != fallback[0][:3]:
+            break
         rect = (x, y, pw, ph)
-        if st.avoid and touches_any(rect, st.avoid):
+        geo = st.geo
+        if geo.avoid_rects and touches_any(rect, geo.avoid_rects):
             continue
-        if not placement_clear(rect, sides, st.rects, st.sides, blade, run_out):
+        if any(
+            x + EPS < dx < x + pw - EPS and y + EPS < dy < y + ph - EPS
+            for dx, dy in geo.avoid_points
+        ):
             continue
-        return st, fi, x, y, pw, ph, rot, sides
-    return None
-
-
-def _commit(
-    st: _SlabState, fi: int, pi: int, x: float, y: float, pw: float, ph: float,
-    rot: int, sides, split: str, spacing: float,
-) -> None:
-    fx, fy, fw, fh = st.free.pop(fi)
-    # The footprint runs from the free rectangle's corner to the far
-    # corner of the piece (an offset strip, if any, is lost with it).
-    foot_w = (x - fx) + pw
-    foot_h = (y - fy) + ph
-    right_w = fw - foot_w - spacing
-    top_h = fh - foot_h - spacing
-    opt_h = [
-        (fx + foot_w + spacing, fy, right_w, foot_h),
-        (fx, fy + foot_h + spacing, fw, top_h),
-    ]
-    opt_v = [
-        (fx + foot_w + spacing, fy, right_w, fh),
-        (fx, fy + foot_h + spacing, foot_w, top_h),
-    ]
-    if split == "h":
-        chosen = opt_h
-    elif split == "v":
-        chosen = opt_v
-    else:
-        big_h = max((w * h for _, _, w, h in opt_h if w > 0 and h > 0), default=0.0)
-        big_v = max((w * h for _, _, w, h in opt_v if w > 0 and h > 0), default=0.0)
-        chosen = opt_h if big_h >= big_v else opt_v
-    st.free.extend(
-        r for r in chosen if r[2] >= _MIN_FREE_MM and r[3] >= _MIN_FREE_MM
-    )
-    st.placed.append((pi, x, y, pw, ph, rot))
-    st.rects.append((x, y, pw, ph))
-    st.sides.append(sides)
-    for o, lo, _, _ in sides:
-        st.lines.add(band_key(o, lo))
+        sides = piece_sides(rect, geo.frame, blade) if needs_cuts else []
+        state = placement_state(
+            rect, sides, st.rects, st.sides, blade, run_out, st.blockers,
+        )
+        if state == TOO_CLOSE:
+            continue
+        if state == CLASH:
+            if keep_clear:
+                continue
+            if fallback is None:
+                fallback = cand
+            continue
+        return cand[1:]
+    return fallback[1:] if fallback is not None else None
 
 
 def _fits_empty(
-    spec: SlabSpec, orients, rules: CuttingRules, spacing: float,
+    st: _SlabState, p: PieceSpec, orients, rules: CuttingRules, spacing: float,
+    outside: bool,
 ) -> bool:
-    st = _SlabState(0, spec, rules.trim)
+    empty = _SlabState(0, st.geo, outside, st.maxrects)
+    empty.seal()
     return (
-        _best_candidate([st], orients, rules, spacing, False, False) is not None
-        or _best_candidate([st], orients, rules, spacing, True, False) is not None
+        _best_candidate([empty], p, orients, rules, spacing, False, False, False) is not None
+        or _best_candidate([empty], p, orients, rules, spacing, True, False, False) is not None
     )
 
 
 def _reason(
     p: PieceSpec, targets: Sequence[_SlabState], orients, rules: CuttingRules,
-    spacing: float, pieces: Sequence[PieceSpec],
+    spacing: float, pieces: Sequence[PieceSpec], outside: bool, keep_clear: bool,
 ) -> str:
     size = f"{p.length_mm:g} x {p.width_mm:g} mm"
     pinned = p.slab_id is not None
+    tol = rules.tolerance
+    area = "stone" if outside else "usable area"
+    among = (
+        f"every slab of group {p.required_group!r}"
+        if p.required_group is not None else "every slab in the request"
+    )
 
     def fits_dims(st: _SlabState) -> bool:
-        return any(pw <= st.uw + EPS and ph <= st.uh + EPS for pw, ph, _ in orients)
+        return any(
+            pw <= st.work_w + tol + EPS and ph <= st.work_h + tol + EPS
+            for pw, ph, _ in orients
+        )
 
     big_enough = [st for st in targets if fits_dims(st)]
     if not big_enough:
         extra = ""
         if len(orients) == 1 and any(
-            p.width_mm <= st.uw + EPS and p.length_mm <= st.uh + EPS for st in targets
+            p.width_mm <= st.work_w + tol + EPS and p.length_mm <= st.work_h + tol + EPS
+            for st in targets
         ):
             extra = " It would fit turned 90 degrees, but rotation is not allowed for it."
         if pinned:
             st = targets[0]
             return (
                 f"The piece ({size}) is larger than slab {st.spec.slab_id!r}, "
-                f"whose usable area is {st.uw:g} x {st.uh:g} mm.{extra}"
+                f"whose {area} is {st.work_w:g} x {st.work_h:g} mm.{extra}"
             )
-        biggest = max(targets, key=lambda st: (st.uw * st.uh, -st.idx))
+        biggest = max(targets, key=lambda st: (st.work_w * st.work_h, -st.idx))
         return (
-            f"The piece ({size}) is larger than every slab in the request "
-            f"(the largest usable area is {biggest.uw:g} x {biggest.uh:g} mm, "
+            f"The piece ({size}) is larger than {among} "
+            f"(the largest {area} is {biggest.work_w:g} x {biggest.work_h:g} mm, "
             f"slab {biggest.spec.slab_id!r}).{extra}"
         )
 
     takes_it_empty = [
-        st for st in big_enough if _fits_empty(st.spec, orients, rules, spacing)
+        st for st in big_enough
+        if _fits_empty(st, p, orients, rules, spacing, outside)
     ]
     if not takes_it_empty:
         where = (
@@ -272,9 +553,13 @@ def _reason(
         )
         return (
             f"The piece ({size}) cannot be placed on {where} without "
-            "touching a defect marked 'avoid'."
+            "touching a defect that must be avoided or leaving the stone."
         )
 
+    clear = (
+        f" while keeping the blade and its {rules.run_out:g} mm run-out "
+        "clear of every piece" if keep_clear and rules.run_out > 0 else ""
+    )
     if pinned:
         st = targets[0]
         others = ", ".join(
@@ -284,32 +569,46 @@ def _reason(
         return (
             f"There is no room left for the piece ({size}) on slab "
             f"{st.spec.slab_id!r} next to the pieces already planned there "
-            f"({others}) while keeping the blade and its {rules.run_out:g} mm "
-            "run-out clear of every piece."
+            f"({others}){clear}."
         )
-    return (
-        f"There is no room left for the piece ({size}) on any slab in the "
-        f"request while keeping the blade and its {rules.run_out:g} mm "
-        "run-out clear of every piece."
+    where = (
+        f"any slab of group {p.required_group!r}"
+        if p.required_group is not None else "any slab in the request"
     )
+    return f"There is no room left for the piece ({size}) on {where}{clear}."
 
 
 def _run_variant(
-    slabs: Sequence[SlabSpec],
+    geos: Sequence[_SlabGeo],
     pieces: Sequence[PieceSpec],
-    plannable: Sequence[int],
+    floating: Sequence[int],
+    fixed: Sequence[tuple[int, int, float, float, float, float, int]],
     rules: CuttingRules,
     spacing: float,
     order: str,
     split: str,
+    keep_clear: bool,
+    outside: bool,
+    large_first: bool = False,
 ):
-    states = [_SlabState(i, s, rules.trim) for i, s in enumerate(slabs)]
+    blade = rules.blade
+    maxrects = split == "maxrects"
+    states = [
+        _SlabState(i, g, outside and g.has_room_outside, maxrects)
+        for i, g in enumerate(geos)
+    ]
+    for pi, si, x, y, w, h, rot in fixed:
+        states[si].add_fixed(pi, pieces[pi], x, y, w, h, rot, blade, spacing)
+    for st in states:
+        st.seal()
     by_id = {st.spec.slab_id: st for st in states}
+    usable_states = [st for st in states if st.spec.cleared]
     order_key = _ORDERS[order]
     ordered = sorted(
-        plannable,
+        floating,
         key=lambda pi: (
-            0 if pieces[pi].slab_id is not None else 1,
+            0 if pieces[pi].slab_id is not None
+            else (1 if pieces[pi].required_group is not None else 2),
             order_key(pieces[pi]),
             pieces[pi].code, pieces[pi].instance,
         ),
@@ -317,7 +616,15 @@ def _run_variant(
     unplaced: list[tuple[int, str]] = []
     for pi in ordered:
         p = pieces[pi]
-        targets = [by_id[p.slab_id]] if p.slab_id is not None else states
+        if p.slab_id is not None:
+            targets = [by_id[p.slab_id]]
+        elif p.required_group is not None:
+            targets = [
+                st for st in usable_states
+                if st.spec.slab_group == p.required_group
+            ]
+        else:
+            targets = usable_states
         orients = _orientations(p, rules)
         used = [st for st in targets if st.placed]
         fresh = [st for st in targets if not st.placed]
@@ -328,16 +635,19 @@ def _run_variant(
         ):
             if not group:
                 continue
-            found = _best_candidate(group, orients, rules, spacing, offsets, is_fresh)
+            found = _best_candidate(
+                group, p, orients, rules, spacing, offsets, is_fresh, keep_clear,
+                large_first, outside,
+            )
             if found is not None:
                 break
         if found is None:
-            unplaced.append(
-                (pi, _reason(p, targets, orients, rules, spacing, pieces))
-            )
+            unplaced.append((pi, _reason(
+                p, targets, orients, rules, spacing, pieces, outside, keep_clear,
+            )))
             continue
-        st, fi, x, y, pw, ph, rot, sides = found
-        _commit(st, fi, pi, x, y, pw, ph, rot, sides, split, spacing)
+        st, fi, x, y, pw, ph, rot = found
+        st.commit(fi, pi, p, x, y, pw, ph, rot, split, blade, spacing)
     return states, unplaced
 
 
@@ -355,24 +665,26 @@ def polygon_area(points: Sequence[tuple[float, float]]) -> float:
 
 
 def outline_flags(p: PieceSpec, rules: CuttingRules) -> tuple[list[str], list[str]]:
-    """Flags and warnings for a piece that is not a plain rectangle."""
+    """Flags and warnings for a piece that is not a plain rectangle:
+    which pieces need a DXF, which need finishing by hand and which need
+    the waterjet."""
     flags: list[str] = []
     warnings: list[str] = []
     if p.outline is None and not p.has_curved_edges:
         return flags, warnings
     pts = list(p.outline or ())
-    if len(pts) >= 2 and pts[0] == pts[-1]:
-        pts = pts[:-1]
     n = len(pts)
     curved = p.has_curved_edges
     inside_90 = 0
     inside_other = 0
-    if n >= 4:
+    slanted = 0
+    if n >= 3:
         signed = sum(
             pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1]
             for i in range(n)
         )
         gentle_run = 0
+        gentle_edges: set[int] = set()
         for i in range(n):
             ax, ay = pts[i - 1]
             bx, by = pts[i]
@@ -389,6 +701,7 @@ def outline_flags(p: PieceSpec, rules: CuttingRules) -> tuple[list[str], list[st
             # Many small turns in a row = a curve drawn as short segments.
             if 1.0 < turn < 45.0:
                 gentle_run += 1
+                gentle_edges.update({i - 1, i})
                 if gentle_run >= 3:
                     curved = True
             else:
@@ -398,6 +711,13 @@ def outline_flags(p: PieceSpec, rules: CuttingRules) -> tuple[list[str], list[st
                     inside_90 += 1
                 else:
                     inside_other += 1
+        for i in range(n):
+            ax, ay = pts[i]
+            bx, by = pts[(i + 1) % n]
+            if abs(ax - bx) > 0.5 and abs(ay - by) > 0.5:
+                slanted += 1
+    if p.outline is not None:
+        flags.append(FLAG_NEEDS_DXF)
     if inside_90 or inside_other:
         flags.append(FLAG_INSIDE_CORNER)
     if inside_90:
@@ -415,11 +735,26 @@ def outline_flags(p: PieceSpec, rules: CuttingRules) -> tuple[list[str], list[st
     if curved:
         flags.append(FLAG_WATERJET)
         warnings.append("Curved edge: needs the waterjet.")
-    if p.outline is not None:
+    elif slanted:
         warnings.append(
-            "Nested by its bounding rectangle. The real outline is kept, but "
-            "it was NOT checked for manufacturability."
+            f"{slanted} slanted edge(s): cut from the DXF, they cannot be "
+            "typed in as a rectangle."
         )
+    if p.outline is not None:
+        if p.cut_whole:
+            flags.append(FLAG_CUT_WHOLE)
+            warnings.append(
+                f"Cut whole: the full {p.length_mm:g} x {p.width_mm:g} mm "
+                "rectangle is reserved and sawn out; the outline is shaped "
+                "later."
+            )
+        else:
+            warnings.append(
+                "Kept to its real outline and cut from the DXF: it is not in "
+                "the straight-cut list, and the blade run-out along its own "
+                "edges was NOT checked."
+            )
+        warnings.append("The outline was NOT checked for manufacturability.")
     return flags, warnings
 
 
@@ -454,16 +789,53 @@ def material_warnings(p: PieceSpec, slab: SlabSpec, rules: CuttingRules) -> list
     return out
 
 
-def place_outline(
-    p: PieceSpec, x: float, y: float, rot: int,
-) -> Optional[list[tuple[float, float]]]:
-    """The piece's real outline in slab coordinates. Rotation is 90
-    degrees anticlockwise."""
-    if p.outline is None:
-        return None
-    if rot == 90:
-        return [(round(x + p.width_mm - py, 3), round(y + px, 3)) for px, py in p.outline]
-    return [(round(x + px, 3), round(y + py, 3)) for px, py in p.outline]
+def piece_model(
+    p: PieceSpec, geo: _SlabGeo, x: float, y: float, w: float, h: float,
+    rot: int, rules: CuttingRules,
+) -> PlacedPiece:
+    """One placed piece with its flags, warnings and how far it reaches
+    past the usable rectangle."""
+    flags, warnings = outline_flags(p, rules)
+    warnings = warnings + material_warnings(p, geo.spec, rules)
+    out, cls = _outside_class(
+        (x, y, w, h), geo, rules, reserved_shape(p, x, y, w, h, rot).bounds,
+    )
+    out = round(out, 1)
+    tol = rules.tolerance
+    if cls == 0 and out > 0.05:
+        warnings.append(
+            f"Reaches {out:g} mm past the usable area, within the {tol:g} mm "
+            "cutting tolerance."
+        )
+    elif cls == 1:
+        flags.append(FLAG_OUTSIDE)
+        warnings.append(
+            f"Reaches {out:g} mm past the usable area but stays on the "
+            f"stone; within the {rules.outside_usable_no_approval_mm.value:g} "
+            "mm allowance, so no approval is needed."
+        )
+    elif cls == 2:
+        flags.extend([FLAG_OUTSIDE, FLAG_NEEDS_APPROVAL])
+        warnings.append(
+            f"Reaches {out:g} mm past the usable area: needs approval."
+            + ("" if geo.stone is not None else
+               " The stone outline is not known, so the engine cannot tell "
+               "whether the piece is on the stone.")
+        )
+    if p.vein_locked:
+        flags.append(FLAG_VEIN_LOCKED)
+    return PlacedPiece(
+        code=p.code, instance=p.instance,
+        x_mm=round(x, 3), y_mm=round(y, 3),
+        length_mm=round(w, 3), width_mm=round(h, 3),
+        rotation_deg=rot,
+        outline_mm=placed_outline(p, x, y, rot),
+        cut_whole=p.cut_whole,
+        vein_locked=p.vein_locked,
+        outside_usable_mm=out if out > 0.05 else 0.0,
+        needs_approval=cls == 2,
+        flags=flags, warnings=warnings,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -493,17 +865,36 @@ def cut_models(cuts: Sequence[CutSeg], labels: Sequence[str]) -> list[Cut]:
     return out
 
 
+def count_clashes(cuts: Sequence[CutSeg], shapes: Sequence, run_out: float) -> int:
+    """Cut ends whose run-out strip touches a piece."""
+    n = 0
+    for c in cuts:
+        for sx, sy, sw, sh in c.run_out_rects(run_out):
+            strip = box(sx, sy, sx + sw, sy + sh)
+            if any(
+                s.intersects(strip) and s.intersection(strip).area > 1e-3
+                for s in shapes
+            ):
+                n += 1
+    return n
+
+
 def offcut_models(
-    spec: SlabSpec, rects: Sequence[Rect], cuts: Sequence[CutSeg],
+    geo: _SlabGeo, taken: Sequence[Rect], cuts: Sequence[CutSeg],
     rules: CuttingRules,
 ) -> list[OffcutOut]:
-    trim = rules.trim
-    usable = (trim, trim, spec.length_mm - 2 * trim, spec.width_mm - 2 * trim)
-    obstacles: list[Rect] = list(rects)
+    spec = geo.spec
+    if not geo.usable_ok:
+        return []
+    ux0, uy0, ux1, uy1 = geo.usable
+    usable = (ux0, uy0, ux1 - ux0, uy1 - uy0)
+    obstacles: list[Rect] = list(taken)
     obstacles.extend(c.kerf_rect() for c in cuts)
     for c in cuts:
         obstacles.extend(c.run_out_rects(rules.run_out))
-    defects = [(d.x, d.y, d.w, d.h) for d in spec.defects]
+    obstacles.extend(geo.air_inside)
+    defects = [(d.x, d.y, d.w, d.h) for d in spec.defects if d.size_known]
+    points = [(d.x, d.y) for d in spec.defects if not d.size_known]
     out: list[OffcutOut] = []
     for x, y, w, h in leftover_rectangles(
         usable, obstacles, rules.min_offcut_listed_mm.value,
@@ -513,7 +904,10 @@ def offcut_models(
             length_mm=round(w, 3), width_mm=round(h, 3),
             area_m2=round(w * h / 1e6, 6),
             classification=classify_offcut(w, h, spec.ownership, rules),
-            contains_defect=touches_any((x, y, w, h), defects),
+            contains_defect=(
+                touches_any((x, y, w, h), defects)
+                or any(x < dx < x + w and y < dy < y + h for dx, dy in points)
+            ),
         ))
     return out
 
@@ -523,66 +917,101 @@ def build_slab_plan(
     placed: Sequence[tuple[PieceSpec, float, float, float, float, int]],
     rules: CuttingRules,
     policy: str,
+    geo: Optional[_SlabGeo] = None,
 ) -> tuple[Optional[SlabPlan], list[str]]:
     """Full plan for one slab from ``(piece, x, y, w, h, rotation)``
     placements. Returns ``(None, problems)`` if the layout cannot be cut."""
-    rects = [(x, y, w, h) for _, x, y, w, h, _ in placed]
+    geo = geo or _SlabGeo(spec, rules)
+    shapes = []
+    rects: list[Rect] = []
+    rect_labels: list[str] = []
+    blockers: list[Rect] = []
+    for p, x, y, w, h, rot in placed:
+        shape = reserved_shape(p, x, y, w, h, rot)
+        shapes.append(shape)
+        if p.needs_straight_cuts:
+            rects.append((x, y, w, h))
+            rect_labels.append(p.key)
+        else:
+            blockers.extend(cover_rects(shape))
     max_len = (
         rules.max_cut_length_mm.value
         if rules.max_cut_length_mm.kind == "never_break" else None
     )
     cuts, problems = derive_cuts(
-        spec.length_mm, spec.width_mm, rects, rules.blade, rules.run_out,
-        policy, max_len,
+        geo.frame, rects, rules.blade, rules.run_out, policy, max_len,
+        rules.run_out_is_hard, blockers,
     )
     if problems:
-        labels = [p.key for p, *_ in placed]
-        return None, [
-            _name_pieces(msg, labels) for msg in problems
-        ]
-    labels = [p.key for p, *_ in placed]
+        return None, [_name_pieces(msg, rect_labels) for msg in problems]
+
     pieces_out: list[PlacedPiece] = []
     used_mm2 = 0.0
     for p, x, y, w, h, rot in placed:
-        flags, warnings = outline_flags(p, rules)
-        warnings = warnings + material_warnings(p, spec, rules)
         used_mm2 += polygon_area(p.outline) if p.outline else p.length_mm * p.width_mm
-        pieces_out.append(PlacedPiece(
-            code=p.code, instance=p.instance,
-            x_mm=round(x, 3), y_mm=round(y, 3),
-            length_mm=round(w, 3), width_mm=round(h, 3),
-            rotation_deg=rot,
-            outline_mm=place_outline(p, x, y, rot),
-            flags=flags, warnings=warnings,
-        ))
-    cut_out = cut_models(cuts, labels)
+        pieces_out.append(piece_model(p, geo, x, y, w, h, rot, rules))
+    clashes = count_clashes(cuts, shapes, rules.run_out)
+
     slab_area = spec.length_mm * spec.width_mm
     slab_warnings: list[str] = []
-    show = [(d.x, d.y, d.w, d.h, d.defect_id) for d in spec.defects if d.action == "show"]
-    for p, x, y, w, h, _ in placed:
-        for dx, dy, dw, dh, did in show:
-            if touches_any((x, y, w, h), [(dx, dy, dw, dh)]):
+    if spec.status == "cracked_ok":
+        slab_warnings.append(
+            "The slab is cracked but released for cutting (status "
+            "'cracked_ok'): check where the crack runs."
+        )
+    if spec.plus_mark:
+        slab_warnings.append("The slab carries a plus mark (note only).")
+    for (p, *_), shape in zip(placed, shapes):
+        for d in spec.defects:
+            if d.action != "show":
+                continue
+            what = d.type.strip() or "marked 'show'"
+            if d.size_known:
+                hit = shape.intersection(box(d.x, d.y, d.x + d.w, d.y + d.h)).area > 1e-3
+                extra = ""
+            else:
+                hit = shape.buffer(-0.01).contains(Point(d.x, d.y))
+                extra = " The size of the damage is not known - please measure it."
+            if hit:
                 slab_warnings.append(
-                    f"Piece {p.key} lies over defect {did!r} (marked 'show')."
+                    f"Piece {p.key} lies over defect {d.defect_id!r} ({what}): "
+                    f"allowed, to be repaired or accepted.{extra}"
                 )
+    if clashes:
+        slab_warnings.append(
+            f"{clashes} cut end(s) on this slab run into a piece within the "
+            f"{rules.run_out:g} mm blade run-out. This is a warning until the "
+            "run-out is confirmed at the machine."
+        )
+    outside_count = sum(1 for pp in pieces_out if FLAG_OUTSIDE in pp.flags)
     return SlabPlan(
         slab_id=spec.slab_id, serial=spec.serial,
         length_mm=spec.length_mm, width_mm=spec.width_mm,
         ownership=spec.ownership, material=spec.material,
-        pieces=pieces_out, cuts=cut_out,
-        offcuts=offcut_models(spec, rects, cuts, rules),
+        status=spec.status, slab_group=spec.slab_group,
+        plus_mark=spec.plus_mark,
+        stone_outline_mm=(
+            [(round(a, 3), round(b, 3)) for a, b in spec.outline]
+            if spec.outline else None
+        ),
+        pieces=pieces_out, cuts=cut_models(cuts, rect_labels),
+        offcuts=offcut_models(geo, rects + blockers, cuts, rules),
         defects=[
             DefectOut(
                 id=d.defect_id, type=d.type, action=d.action,
                 x_mm=round(d.x, 3), y_mm=round(d.y, 3),
                 length_mm=round(d.w, 3), width_mm=round(d.h, 3),
+                size_known=d.size_known,
             )
             for d in spec.defects
         ],
         used_area_m2=round(used_mm2 / 1e6, 6),
+        usable_area_m2=round(geo.usable_area_mm2() / 1e6, 6),
         waste_pct=round(100.0 * (1.0 - used_mm2 / slab_area), 2) if slab_area else 0.0,
         shared_cuts=sum(1 for c in cuts if c.shared),
         cuts_stopping_inside=sum(1 for c in cuts if not c.edge_to_edge),
+        run_out_clashes=clashes,
+        pieces_outside_usable=outside_count,
         warnings=slab_warnings,
     ), []
 
@@ -595,6 +1024,7 @@ def _name_pieces(message: str, labels: Sequence[str]) -> str:
 
 def option_figures(slabs: Sequence[SlabPlan], unplaced_count: int) -> OptionFigures:
     slab_area = sum(s.length_mm * s.width_mm for s in slabs) / 1e6
+    usable = sum(s.usable_area_m2 for s in slabs)
     used = sum(s.used_area_m2 for s in slabs)
     reusable = sum(
         o.area_m2 for s in slabs for o in s.offcuts if o.classification in REUSABLE
@@ -616,44 +1046,187 @@ def option_figures(slabs: Sequence[SlabPlan], unplaced_count: int) -> OptionFigu
         total_cut_length_m=round(
             sum(c.length_mm for s in slabs for c in s.cuts) / 1000.0, 3,
         ),
+        run_out_clashes=sum(s.run_out_clashes for s in slabs),
+        usable_area_m2=round(usable, 4),
+        usable_area_used_pct=round(100.0 * used / usable, 2) if usable else 0.0,
+        pieces_outside_usable=sum(s.pieces_outside_usable for s in slabs),
+        pieces_needing_approval=sum(
+            1 for s in slabs for p in s.pieces if p.needs_approval
+        ),
     )
 
 
 # ---------------------------------------------------------------------------
-# Public entry point
+# Before planning: pieces that can never be planned, and locked pieces
 # ---------------------------------------------------------------------------
 
 
 def _prescreen(
     slabs: Sequence[SlabSpec], pieces: Sequence[PieceSpec], rules: CuttingRules,
+    pattern: str,
 ) -> tuple[list[int], list[tuple[int, str]]]:
     """Pieces that can never be planned, whatever the layout."""
-    slab_ids = {s.slab_id for s in slabs}
+    slab_by_id = {s.slab_id: s for s in slabs}
+    cleared = [s for s in slabs if s.cleared]
     plannable: list[int] = []
     rejected: list[tuple[int, str]] = []
     min_side = rules.min_piece_side_mm
     max_cut = rules.max_cut_length_mm
     for i, p in enumerate(pieces):
-        if p.slab_id is not None and p.slab_id not in slab_ids:
-            rejected.append((i, (
+        pinned = slab_by_id.get(p.slab_id) if p.slab_id is not None else None
+        if p.slab_id is not None and pinned is None:
+            reason = (
                 f"The piece asks for slab {p.slab_id!r}, which is not in this "
                 "request. It was not moved to another slab."
-            )))
+            )
+        elif pinned is not None and not pinned.cleared:
+            reason = (
+                f"The piece asks for slab {p.slab_id!r}, which is not cleared "
+                f"for cutting (status {pinned.status or 'missing'!r}). It was "
+                "not moved to another slab."
+            )
+        elif (pinned is not None and p.required_group is not None
+                and pinned.slab_group != p.required_group):
+            reason = (
+                f"The piece needs a slab of group {p.required_group!r}, but "
+                f"slab {p.slab_id!r} is group {pinned.slab_group!r}. It was "
+                "not moved to another slab."
+            )
+        elif p.slab_id is None and pattern == "fixed":
+            reason = (
+                "The pattern is 'fixed': every piece must name its slab, and "
+                "this one names none. It was not given a slab."
+            )
+        elif p.slab_id is None and not cleared:
+            reason = "No slab in the request is cleared for cutting."
+        elif (p.slab_id is None and p.required_group is not None
+                and not any(s.slab_group == p.required_group for s in cleared)):
+            reason = (
+                f"No cleared slab in the request belongs to group "
+                f"{p.required_group!r}."
+            )
         elif (min_side.value is not None and min_side.kind == "never_break"
                 and min(p.length_mm, p.width_mm) < min_side.value - EPS):
-            rejected.append((i, (
+            reason = (
                 f"Its narrowest side ({min(p.length_mm, p.width_mm):g} mm) is "
                 f"under the minimum piece side of {min_side.value:g} mm."
-            )))
+            )
         elif (max_cut.value is not None and max_cut.kind == "never_break"
                 and max(p.length_mm, p.width_mm) > max_cut.value + EPS):
-            rejected.append((i, (
+            reason = (
                 f"Its longest side ({max(p.length_mm, p.width_mm):g} mm) is "
                 f"over the maximum cut length of {max_cut.value:g} mm."
-            )))
+            )
         else:
             plannable.append(i)
+            continue
+        rejected.append((i, reason))
     return plannable, rejected
+
+
+def _lock_pieces(
+    geos: Sequence[_SlabGeo], pieces: Sequence[PieceSpec],
+    plannable: Sequence[int], rules: CuttingRules,
+):
+    """Put the vein-locked pieces where they are. A locked piece that
+    breaks a hard rule is reported, never moved."""
+    idx_by_id = {g.spec.slab_id: i for i, g in enumerate(geos)}
+    blade = rules.blade
+    tol = rules.tolerance
+    hard = rules.run_out_is_hard
+    max_out = rules.max_outside_usable_mm
+    never = "A vein-locked piece is never moved, so it is reported instead."
+    fixed: list[tuple[int, int, float, float, float, float, int]] = []
+    rejected: list[tuple[int, str]] = []
+    floating: list[int] = []
+    on_slab: dict[int, list[tuple[int, object]]] = {}
+    probes: dict[int, _SlabState] = {}
+    for pi in plannable:
+        p = pieces[pi]
+        if not p.vein_locked:
+            floating.append(pi)
+            continue
+        si = idx_by_id[p.slab_id]
+        geo = geos[si]
+        rot = p.locked_rotation
+        w, h = footprint(p, rot)
+        x, y = float(p.locked_x), float(p.locked_y)
+        shape = reserved_shape(p, x, y, w, h, rot)
+        sid = geo.spec.slab_id
+        reason = None
+        out = outside_distance(shape.bounds, geo.usable)
+        if geo.stone is not None:
+            off = off_stone_distance(shape, geo.stone)
+            if off > tol + 1e-3:
+                reason = (
+                    f"Its locked position reaches {off:.1f} mm past the stone "
+                    f"outline of slab {sid!r}."
+                )
+        if (reason is None and max_out.value is not None
+                and max_out.kind == "never_break" and out > max_out.value + tol):
+            reason = (
+                f"Its locked position reaches {out:.1f} mm past the usable "
+                f"area of slab {sid!r}; the most allowed is {max_out.value:g} mm."
+            )
+        if reason is None:
+            for d in geo.spec.defects:
+                if d.action != "avoid":
+                    continue
+                if d.size_known:
+                    hit = shape.intersection(box(d.x, d.y, d.x + d.w, d.y + d.h)).area > 1e-3
+                else:
+                    hit = shape.buffer(-0.01).contains(Point(d.x, d.y))
+                if hit:
+                    reason = (
+                        f"Its locked position lies over defect {d.defect_id!r} "
+                        f"({d.type.strip() or 'marked avoid'}) on slab {sid!r}."
+                    )
+                    break
+        if reason is None:
+            for qi, other in on_slab.get(si, []):
+                gap = shape.distance(other)
+                if gap < blade - 0.01:
+                    q = pieces[qi]
+                    reason = (
+                        f"Its locked position {'overlaps' if gap <= 0 else 'is only ' + format(gap, '.2f') + ' mm from'} "
+                        f"locked piece {q.key} on slab {sid!r}"
+                        + ("" if gap <= 0 else f"; the blade needs {blade:g} mm")
+                        + "."
+                    )
+                    break
+        if reason is None and hard:
+            probe = probes.setdefault(si, _SlabState(si, geo, False, True))
+            if p.needs_straight_cuts:
+                rect = (x, y, w, h)
+                state = placement_state(
+                    rect, piece_sides(rect, geo.frame, blade), probe.rects,
+                    probe.sides, blade, rules.run_out, probe.blockers,
+                )
+            else:
+                state = max(
+                    (placement_state(r, [], probe.rects, probe.sides, blade, rules.run_out)
+                     for r in cover_rects(shape)),
+                    default=0,
+                )
+            if state >= CLASH:
+                reason = (
+                    f"With the other locked pieces on slab {sid!r} a cut "
+                    f"would run into a piece within the {rules.run_out:g} mm "
+                    "blade run-out, which is a hard rule in this request."
+                )
+            else:
+                probe.record(pi, p, x, y, w, h, rot, blade)
+        if reason is not None:
+            rejected.append((pi, f"{reason} {never}"))
+            continue
+        fixed.append((pi, si, x, y, w, h, rot))
+        on_slab.setdefault(si, []).append((pi, shape))
+    return fixed, rejected, floating
+
+
+# ---------------------------------------------------------------------------
+# Public entry point
+# ---------------------------------------------------------------------------
 
 
 def suggest_cut_plans(
@@ -663,6 +1236,7 @@ def suggest_cut_plans(
     *,
     max_options: int = 3,
     piece_spacing_mm: Optional[float] = None,
+    pattern: str = "random",
 ) -> list[PlanOption]:
     """Return up to three different, checked cut-plan options.
 
@@ -671,106 +1245,191 @@ def suggest_cut_plans(
     blade. New callers leave it out: neighbouring pieces are then
     separated by the blade alone.
     """
+    if pattern not in PATTERNS_SUPPORTED:
+        raise PatternNotSupported(f"Pattern {pattern!r} is not supported yet.")
     rules = rules or CuttingRules()
     spacing = max(rules.blade, piece_spacing_mm or 0.0)
-    plannable, rejected = _prescreen(slabs, pieces, rules)
+    geos = [_SlabGeo(s, rules) for s in slabs]
+    plannable, rejected = _prescreen(slabs, pieces, rules, pattern)
+    fixed, locked_out, floating = _lock_pieces(geos, pieces, plannable, rules)
+    rejected = rejected + locked_out
+
+    soft = rules.run_out > 0 and not rules.run_out_is_hard
+    clear_modes = (True, False) if soft else (True,)
+    outside_modes = (
+        (False, True)
+        if any(g.has_room_outside and g.spec.cleared for g in geos) else (False,)
+    )
+
+    # Which slab to open next: the smallest that fits, or the largest.
+    # (The same thing when every usable slab has the same size.)
+    areas = {round(g.spec.length_mm * g.spec.width_mm, 3) for g in geos if g.spec.cleared}
+    slab_prefs = (False, True) if len(areas) > 1 else (False,)
 
     slab_cache: dict[tuple, tuple[Optional[SlabPlan], list[str]]] = {}
     candidates: list[dict] = []
     seen_layouts: set[tuple] = set()
     n = 0
-    for order in _ORDERS:
-        for split in _SPLITS:
-            states, unplaced = _run_variant(
-                slabs, pieces, plannable, rules, spacing, order, split,
-            )
-            layout_sig = tuple(
-                (st.idx, tuple(sorted(st.placed))) for st in states if st.placed
-            )
-            if layout_sig in seen_layouts:
-                continue
-            seen_layouts.add(layout_sig)
-            for policy in POLICIES:
-                plans: list[SlabPlan] = []
-                ok = True
-                for st in states:
-                    if not st.placed:
+    variants = [
+        (outside, keep_clear, large_first, order, split)
+        for outside in outside_modes
+        for keep_clear in clear_modes
+        for large_first in slab_prefs
+        for order in _ORDERS
+        for split in _SPLITS
+    ]
+    for outside, keep_clear, large_first, order, split in variants:
+        if True:
+            if True:
+                if True:
+                    states, unplaced = _run_variant(
+                        geos, pieces, floating, fixed, rules, spacing, order,
+                        split, keep_clear, outside, large_first,
+                    )
+                    layout_sig = tuple(
+                        (st.idx, tuple(sorted(st.placed))) for st in states if st.placed
+                    )
+                    if layout_sig in seen_layouts:
                         continue
-                    key = (st.idx, tuple(sorted(st.placed)), policy)
-                    if key not in slab_cache:
-                        slab_cache[key] = build_slab_plan(
-                            st.spec,
-                            [(pieces[pi], x, y, w, h, rot)
-                             for pi, x, y, w, h, rot in sorted(st.placed)],
-                            rules, policy,
-                        )
-                    plan, problems = slab_cache[key]
-                    if plan is None:
-                        ok = False
-                        break
-                    plans.append(plan)
-                if not ok:
-                    continue
-                all_unplaced = sorted(rejected + unplaced)
-                figures = option_figures(plans, len(all_unplaced))
-                candidates.append({
-                    "n": n, "plans": plans, "unplaced": all_unplaced,
-                    "figures": figures,
-                    "unused": [st.spec.slab_id for st in states if not st.placed],
-                    "sig": (layout_sig, tuple(
-                        (c.orientation, c.start_mm, c.end_mm)
-                        for s in plans for c in s.cuts
-                    )),
-                })
-                n += 1
+                    seen_layouts.add(layout_sig)
+                    for policy in POLICIES:
+                        plans: list[SlabPlan] = []
+                        ok = True
+                        for st in states:
+                            if not st.placed:
+                                continue
+                            key = (st.idx, tuple(sorted(st.placed)), policy)
+                            if key not in slab_cache:
+                                slab_cache[key] = build_slab_plan(
+                                    st.spec,
+                                    [(pieces[pi], x, y, w, h, rot)
+                                     for pi, x, y, w, h, rot in sorted(st.placed)],
+                                    rules, policy, st.geo,
+                                )
+                            plan, _problems = slab_cache[key]
+                            if plan is None:
+                                ok = False
+                                break
+                            plans.append(plan)
+                        if not ok:
+                            continue
+                        all_unplaced = sorted(rejected + unplaced)
+                        figures = option_figures(plans, len(all_unplaced))
+                        candidates.append({
+                            "n": n, "plans": plans, "unplaced": all_unplaced,
+                            "figures": figures,
+                            "unused": [st.spec.slab_id for st in states if not st.placed],
+                            "sig": (layout_sig, tuple(
+                                (c.orientation, c.start_mm, c.end_mm)
+                                for s in plans for c in s.cuts
+                            )),
+                        })
+                        n += 1
 
+    # Fewest pieces left out always comes first. After that:
+    #  * least_waste     - fewest slabs, then fewest pieces outside the
+    #                      usable area, then fewest run-out clashes, then
+    #                      least scrap;
+    #  * largest_offcut  - no clashes first, then the biggest leftover;
+    #  * fewest_cuts     - no clashes first, then the fewest cuts.
     keys = {
         "least_waste": lambda c: (
-            c["figures"].pieces_not_placed, c["figures"].scrap_area_m2,
-            c["figures"].cuts_stopping_inside, c["figures"].cuts,
-            -c["figures"].shared_cuts, c["n"],
+            c["figures"].pieces_not_placed, c["figures"].slabs_used,
+            c["figures"].pieces_outside_usable, c["figures"].run_out_clashes,
+            c["figures"].scrap_area_m2, c["figures"].cuts_stopping_inside,
+            c["figures"].cuts, -c["figures"].shared_cuts, c["n"],
         ),
         "largest_offcut": lambda c: (
-            c["figures"].pieces_not_placed, -c["figures"].largest_offcut_m2,
+            c["figures"].pieces_not_placed, c["figures"].pieces_outside_usable,
+            c["figures"].run_out_clashes, -c["figures"].largest_offcut_m2,
             c["figures"].scrap_area_m2, c["figures"].cuts_stopping_inside, c["n"],
         ),
         "fewest_cuts": lambda c: (
-            c["figures"].pieces_not_placed, c["figures"].cuts,
+            c["figures"].pieces_not_placed, c["figures"].pieces_outside_usable,
+            c["figures"].run_out_clashes, c["figures"].cuts,
             c["figures"].cuts_stopping_inside, -c["figures"].shared_cuts,
             c["figures"].scrap_area_m2, c["n"],
         ),
     }
 
-    options: list[PlanOption] = []
-    by_sig: dict[tuple, PlanOption] = {}
     checked: dict[int, PlanOption] = {}
-    for objective in OBJECTIVES[:max(1, min(max_options, len(OBJECTIVES)))]:
-        for cand in sorted(candidates, key=keys[objective])[:_MAX_CHECK_TRIES]:
+
+    def first_passing(pool: Sequence[dict], objective: str) -> Optional[dict]:
+        for cand in sorted(pool, key=keys[objective])[:_MAX_CHECK_TRIES]:
             if cand["n"] not in checked:
+                figures = cand["figures"]
                 option = PlanOption(
                     objective=objective,
-                    figures=cand["figures"],
+                    figures=figures,
                     slabs=cand["plans"],
                     unplaced=[
                         _unplaced_model(pieces[pi], reason)
                         for pi, reason in cand["unplaced"]
                     ],
                     unused_slab_ids=cand["unused"],
+                    stays_inside_usable=figures.pieces_outside_usable == 0,
+                    approved=False,
                 )
-                option.check = checker.check_plan(slabs, pieces, rules, option)
+                option.check = checker.check_plan(
+                    slabs, pieces, rules, option, pattern=pattern,
+                )
                 checked[cand["n"]] = option
-            option = checked[cand["n"]]
-            if not option.check.passed:
-                continue
-            if cand["sig"] in by_sig:
-                first = by_sig[cand["sig"]]
-                if objective != first.objective and objective not in first.also_best_for:
-                    first.also_best_for.append(objective)
-            else:
-                option = option.model_copy(update={"objective": objective})
-                by_sig[cand["sig"]] = option
-                options.append(option)
-            break
+            if checked[cand["n"]].check.passed:
+                return cand
+        return None
+
+    # Options that stay inside the usable area come first; one always
+    # stays inside if such a plan exists.
+    inside = [c for c in candidates if c["figures"].pieces_outside_usable == 0]
+    pool = inside or candidates
+    options: list[PlanOption] = []
+    by_sig: dict[tuple, PlanOption] = {}
+    for objective in OBJECTIVES:
+        cand = first_passing(pool, objective)
+        if cand is None:
+            continue
+        if cand["sig"] in by_sig:
+            first = by_sig[cand["sig"]]
+            if objective != first.objective and objective not in first.also_best_for:
+                first.also_best_for.append(objective)
+        else:
+            option = checked[cand["n"]].model_copy(update={"objective": objective})
+            by_sig[cand["sig"]] = option
+            options.append(option)
+
+    # Going past the usable area is offered only when it places a piece
+    # that would not fit otherwise, or saves a slab.
+    if inside and options:
+        best_in = options[0].figures
+        going_out = [
+            c for c in candidates
+            if c["figures"].pieces_outside_usable > 0 and (
+                c["figures"].pieces_not_placed, c["figures"].slabs_used,
+            ) < (best_in.pieces_not_placed, best_in.slabs_used)
+        ]
+        cand = first_passing(going_out, "least_waste")
+        if cand is not None and cand["sig"] not in by_sig:
+            fig = cand["figures"]
+            gains = []
+            if fig.pieces_not_placed < best_in.pieces_not_placed:
+                gains.append(
+                    f"places {best_in.pieces_not_placed - fig.pieces_not_placed} "
+                    "more piece(s)"
+                )
+            if fig.slabs_used < best_in.slabs_used:
+                gains.append(f"saves {best_in.slabs_used - fig.slabs_used} slab(s)")
+            option = checked[cand["n"]].model_copy(update={
+                "objective": OBJECTIVE_OUTSIDE,
+                "outside_usable_reason": (
+                    f"Going past the usable area {' and '.join(gains)}: "
+                    f"{fig.pieces_outside_usable} piece(s) outside, "
+                    f"{fig.pieces_needing_approval} needing approval."
+                ),
+            })
+            by_sig[cand["sig"]] = option
+            options.insert(1, option)
+
+    options = options[:max(1, min(max_options, 3))]
 
     if not options:
         # Nothing passed the independent check: report every piece rather
@@ -793,7 +1452,7 @@ def suggest_cut_plans(
             ],
             unused_slab_ids=[s.slab_id for s in slabs],
         )
-        option.check = checker.check_plan(slabs, pieces, rules, option)
+        option.check = checker.check_plan(slabs, pieces, rules, option, pattern=pattern)
         options.append(option)
     return options
 

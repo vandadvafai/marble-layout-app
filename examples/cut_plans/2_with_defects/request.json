@@ -9,11 +9,11 @@
       "ownership": "customer",
       "material": "granite",
       "finish": "honed",
+      "status": "checked_ok",
       "defects": [
         {
           "id": "def-1",
-          "type": "crack",
-          "action": "avoid",
+          "type": "blue",
           "x": 0.05,
           "y": 0.7,
           "length_cm": 40,
@@ -21,8 +21,7 @@
         },
         {
           "id": "def-2",
-          "type": "colour patch",
-          "action": "show",
+          "type": "resin",
           "x": 0.6,
           "y": 0.1,
           "length_cm": 30,
@@ -30,8 +29,13 @@
         },
         {
           "id": "def-3",
-          "type": "chip",
-          "action": "avoid"
+          "type": "resin",
+          "x": 0.3,
+          "y": 0.85
+        },
+        {
+          "id": "def-4",
+          "type": "blue"
         }
       ]
     }

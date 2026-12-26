@@ -8,7 +8,14 @@ Geometry (mm, origin bottom-left, x along the slab length):
   cut") when nothing stands between them.
 * A cut may stop inside the slab, but the blade runs on for
   ``run_out`` mm past its end. A piece standing on the band closer than
-  that makes the layout impossible to cut — this is the collision rule.
+  that is a CLASH — this is the collision rule. While the rule is a
+  warning the cuts are still worked out and the clashes are counted;
+  when it is a hard rule the layout is refused.
+* "The slab edge" is the edge of the cutting frame: the slab rectangle,
+  or the bounding box of the real stone outline when one is known.
+* Pieces kept to their real outline are cut from the DXF, not with
+  straight saw cuts. They need no cuts here but are still in the way of
+  everybody else's (``blockers``).
 
 Two ways of choosing how far each cut runs:
 
@@ -32,6 +39,11 @@ EPS = 1e-6
 _KEY_DECIMALS = 3
 
 Rect = tuple[float, float, float, float]  # x, y, w, h
+Frame = tuple[float, float, float, float]  # x0, y0, x1, y1
+
+CLEAR = 0     # nothing in the way
+CLASH = 1     # a piece stands inside the blade run-out
+TOO_CLOSE = 2  # a piece stands right on the cut: closer than the blade
 
 POLICY_THROUGH = "through"
 POLICY_STEPPED = "stepped"
@@ -90,19 +102,20 @@ class CutSeg:
 
 
 def piece_sides(
-    rect: Rect, slab_length: float, slab_width: float, blade: float,
+    rect: Rect, frame: Frame, blade: float,
 ) -> list[tuple[str, float, float, float]]:
     """The cut bands a piece needs: ``(orient, band_lo, span_lo, span_hi)``.
-    A side on the physical slab edge needs no cut."""
+    A side on the edge of the cutting frame needs no cut."""
     x, y, w, h = rect
+    fx0, fy0, fx1, fy1 = frame
     out: list[tuple[str, float, float, float]] = []
-    if x > EPS:
+    if x > fx0 + EPS:
         out.append(("v", x - blade, y, y + h))
-    if x + w < slab_length - EPS:
+    if x + w < fx1 - EPS:
         out.append(("v", x + w, y, y + h))
-    if y > EPS:
+    if y > fy0 + EPS:
         out.append(("h", y - blade, x, x + w))
-    if y + h < slab_width - EPS:
+    if y + h < fy1 - EPS:
         out.append(("h", y + h, x, x + w))
     return out
 
@@ -123,64 +136,78 @@ def _blocks(orient: str, band_lo: float, blade: float, rect: Rect) -> Optional[t
     return None
 
 
-def side_clear(
+def side_state(
     side: tuple[str, float, float, float], other: Rect, blade: float, run_out: float,
-) -> bool:
-    """True when ``other`` does not stop the cut along ``side``."""
+) -> int:
+    """What ``other`` does to the cut along ``side``: ``CLEAR``,
+    ``CLASH`` (inside the run-out) or ``TOO_CLOSE`` (on the cut itself)."""
     orient, band_lo, s0, s1 = side
     ext = _blocks(orient, band_lo, blade, other)
     if ext is None:
-        return True
+        return CLEAR
     lo, hi = ext
     if hi <= s0 + EPS:
-        return s0 - hi >= run_out - EPS
+        return CLEAR if s0 - hi >= run_out - EPS else CLASH
     if lo >= s1 - EPS:
-        return lo - s1 >= run_out - EPS
-    return False  # stands right on the needed cut: gap smaller than the blade
+        return CLEAR if lo - s1 >= run_out - EPS else CLASH
+    return TOO_CLOSE
 
 
-def placement_clear(
+def placement_state(
     new: Rect,
     new_sides: Sequence[tuple[str, float, float, float]],
     existing: Sequence[Rect],
     existing_sides: Sequence[Sequence[tuple[str, float, float, float]]],
     blade: float,
     run_out: float,
-) -> bool:
-    """Fast check used while planning: can ``new`` join ``existing``
-    without any cut (its own or a neighbour's) running into a piece?"""
+    blockers: Sequence[Rect] = (),
+) -> int:
+    """Fast check used while planning: the worst thing that happens when
+    ``new`` joins ``existing`` — to its own cuts or to a neighbour's.
+    ``blockers`` are rectangles that need no cuts but are in the way."""
+    worst = CLEAR
     for other, sides in zip(existing, existing_sides):
         for side in new_sides:
-            if not side_clear(side, other, blade, run_out):
-                return False
+            worst = max(worst, side_state(side, other, blade, run_out))
         for side in sides:
-            if not side_clear(side, new, blade, run_out):
-                return False
-    return True
+            worst = max(worst, side_state(side, new, blade, run_out))
+        if worst == TOO_CLOSE:
+            return worst
+    for other in blockers:
+        for side in new_sides:
+            worst = max(worst, side_state(side, other, blade, run_out))
+        if worst == TOO_CLOSE:
+            return worst
+    return worst
 
 
 def derive_cuts(
-    slab_length: float,
-    slab_width: float,
+    frame: Frame,
     rects: Sequence[Rect],
     blade: float,
     run_out: float,
     policy: str = POLICY_THROUGH,
     max_cut_length: Optional[float] = None,
+    run_out_hard: bool = True,
+    blockers: Sequence[Rect] = (),
 ) -> tuple[list[CutSeg], list[str]]:
     """Return ``(cuts, problems)`` for the placed rectangles.
 
     ``problems`` is empty when the layout can be cut. Cuts come back in
     cutting order: edge-to-edge cuts first (longest first), then the
-    rest.
+    rest. With ``run_out_hard=False`` a cut whose run-out reaches a piece
+    is still returned (the caller counts the clash); a neighbour closer
+    than the blade is a problem either way.
     """
     problems: list[str] = []
+    fx0, fy0, fx1, fy1 = frame
+    standing = list(rects) + list(blockers)
 
     # 1. Collect the needed spans per band.
     bands: dict[tuple[str, float], list[tuple[float, float, int]]] = {}
     band_lo_of: dict[tuple[str, float], float] = {}
     for i, rect in enumerate(rects):
-        for orient, lo, s0, s1 in piece_sides(rect, slab_length, slab_width, blade):
+        for orient, lo, s0, s1 in piece_sides(rect, frame, blade):
             key = band_key(orient, lo)
             bands.setdefault(key, []).append((s0, s1, i))
             band_lo_of.setdefault(key, lo)
@@ -191,17 +218,17 @@ def derive_cuts(
     for key in sorted(bands):
         orient = key[0]
         lo = band_lo_of[key]
-        along_max = slab_length if orient == "h" else slab_width
-        blockers = sorted(
-            ext for ext in (_blocks(orient, lo, blade, r) for r in rects)
+        along_min, along_max = (fx0, fx1) if orient == "h" else (fy0, fy1)
+        in_the_way = sorted(
+            ext for ext in (_blocks(orient, lo, blade, r) for r in standing)
             if ext is not None
         )
         grouped: dict[tuple[float, float], dict] = {}
         for s0, s1, i in sorted(bands[key]):
-            f0, f1 = 0.0, along_max
+            f0, f1 = along_min, along_max
             edge0, edge1 = True, True
             bad = False
-            for b0, b1 in blockers:
+            for b0, b1 in in_the_way:
                 if b1 <= s0 + EPS:
                     if b1 >= f0:
                         f0, edge0 = b1, False
@@ -216,13 +243,13 @@ def derive_cuts(
                     f"({blade:g} mm) along one side"
                 )
                 continue
-            if not edge0 and s0 - f0 < run_out - EPS:
+            if run_out_hard and not edge0 and s0 - f0 < run_out - EPS:
                 problems.append(
                     f"the cut along piece #{i} would run into another piece: "
                     f"only {s0 - f0:.1f} mm of run-out, {run_out:g} mm needed"
                 )
                 continue
-            if not edge1 and f1 - s1 < run_out - EPS:
+            if run_out_hard and not edge1 and f1 - s1 < run_out - EPS:
                 problems.append(
                     f"the cut along piece #{i} would run into another piece: "
                     f"only {f1 - s1:.1f} mm of run-out, {run_out:g} mm needed"
@@ -236,7 +263,8 @@ def derive_cuts(
                 continue
             g = grouped.setdefault((round(f0, 3), round(f1, 3)), {
                 "orient": orient, "lo": lo, "f0": f0, "f1": f1,
-                "edge0": edge0, "edge1": edge1, "along_max": along_max,
+                "edge0": edge0, "edge1": edge1,
+                "along_min": along_min, "along_max": along_max,
                 "groups": [],
             })
             groups = g["groups"]
@@ -273,7 +301,7 @@ def derive_cuts(
     for c in ordered:
         orient, lo = c["orient"], c["lo"]
         m0, m1 = c["m0"], c["m1"]
-        start = 0.0 if c["edge0"] and not c["split"] else m0
+        start = c["along_min"] if c["edge0"] and not c["split"] else m0
         end = c["along_max"] if c["edge1"] and not c["split"] else m1
         if policy == POLICY_STEPPED and not c["split"]:
             lo_stop, hi_stop = _nearest_crossings(cuts, orient, lo, blade, m0, m1)
@@ -285,10 +313,14 @@ def derive_cuts(
             end = m1
             if end - start > max_cut_length + EPS:
                 start = m0
+        # A piece may overshoot the frame by the cutting tolerance; the
+        # blade does not follow it off the stone.
+        start = max(start, c["along_min"])
+        end = min(end, c["along_max"])
         cuts.append(CutSeg(
             orient=orient, band_lo=lo, start=start, end=end, blade=blade,
             serves=sorted(set(c["serves"])),
-            start_on_edge=start <= EPS,
+            start_on_edge=start <= c["along_min"] + EPS,
             end_on_edge=end >= c["along_max"] - EPS,
         ))
 

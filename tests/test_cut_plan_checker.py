@@ -18,6 +18,8 @@ from placement_engine.cutting.rules import CuttingRules
 from tests.cut_plan_helpers import hand_plan, hcut, piece, slab, vcut
 
 RULES = CuttingRules()
+# The run-out rule switched back to a hard rule (it is a warning by default).
+HARD = RULES.with_overrides({"run_out_mm": {"value": 100, "kind": "never_break"}})
 SLAB = slab()  # 3000 x 2000 mm
 
 
@@ -34,7 +36,7 @@ def test_checker_does_not_reuse_the_planner():
             imported.add(node.module)
         elif isinstance(node, ast.Import):
             imported.update(a.name for a in node.names)
-    for banned in ("cuts", "offcuts", "suggest", "planner", "service", "legacy"):
+    for banned in ("cuts", "offcuts", "shapes", "suggest", "planner", "service", "legacy"):
         assert not any(m.endswith("cutting." + banned) for m in imported), banned
 
 
@@ -67,11 +69,24 @@ def test_collision_ends_differ_by_20mm_with_no_run_out_space_fails():
         hcut(3, 500, 0, 1000),          # stops at the earlier cut line
         hcut(4, 520, 1003.5, 3000),
     ])
-    report = checker.check_plan([SLAB], [A, b], RULES, plan)
+    plan.slabs[0].run_out_clashes = plan.figures.run_out_clashes = 1
+    report = checker.check_plan([SLAB], [A, b], HARD, plan)
     assert not report.passed
     assert _rules_hit(report) == ["run_out_clear"]
     (err,) = report.errors
     assert err.pieces == ["B#1"] and "Cut 3" in err.message
+
+    # UPDATE 2: by default the same clash is a WARNING, reported with its
+    # slab and pieces, and counted.
+    soft = checker.check_plan([SLAB], [A, b], RULES, plan)
+    assert soft.passed
+    (warning,) = [w for w in soft.warnings if w.rule == "run_out_clear"]
+    assert warning.slab_id == SLAB.slab_id and warning.pieces == ["B#1"]
+    assert "Cut 3" in warning.message
+
+    # ... and the clash count in the plan has to be the real one.
+    plan.slabs[0].run_out_clashes = plan.figures.run_out_clashes = 0
+    assert "figures" in _rules_hit(checker.check_plan([SLAB], [A, b], RULES, plan))
 
 
 def test_collision_same_pair_with_100mm_clearance_passes():
@@ -83,8 +98,10 @@ def test_collision_same_pair_with_100mm_clearance_passes():
         hcut(4, 500, 0, 1000),          # 100 mm of clear run-out before B
         hcut(5, 520, 1100, 3000),
     ])
-    report = checker.check_plan([SLAB], [A, b], RULES, plan)
-    assert report.passed, [e.message for e in report.errors]
+    for rules in (RULES, HARD):
+        report = checker.check_plan([SLAB], [A, b], rules, plan)
+        assert report.passed, [e.message for e in report.errors]
+        assert not [w for w in report.warnings if w.rule == "run_out_clear"]
 
 
 def test_collision_99mm_clearance_still_fails():
@@ -92,8 +109,8 @@ def test_collision_99mm_clearance_still_fails():
     plan = hand_plan(SLAB, [(A, 0, 0, 0), (b, 1099, 0, 0)], [
         vcut(1, 1000, 0, 2000), vcut(2, 1095.5, 0, 2000), vcut(3, 2099, 0, 2000),
         hcut(4, 500, 0, 1000), hcut(5, 520, 1099, 3000),
-    ])
-    assert _rules_hit(checker.check_plan([SLAB], [A, b], RULES, plan)) == ["run_out_clear"]
+    ], clashes=1)
+    assert _rules_hit(checker.check_plan([SLAB], [A, b], HARD, plan)) == ["run_out_clear"]
 
 
 def test_collision_run_out_may_cross_waste_cut_lines_and_the_slab_edge():
@@ -108,13 +125,15 @@ def test_collision_run_out_may_cross_waste_cut_lines_and_the_slab_edge():
 
 def test_collision_rule_follows_the_run_out_setting():
     b = piece("B", 1000, 520)
-    plan = hand_plan(SLAB, [(A, 0, 0, 0), (b, 1050, 0, 0)], [
+    cuts = [
         vcut(1, 1000, 0, 2000), vcut(2, 1046.5, 0, 2000), vcut(3, 2050, 0, 2000),
         hcut(4, 500, 0, 1000), hcut(5, 520, 1050, 3000),
-    ])
-    assert not checker.check_plan([SLAB], [A, b], RULES, plan).passed
-    short = RULES.with_overrides({"run_out_mm": 50})
-    assert checker.check_plan([SLAB], [A, b], short, plan).passed
+    ]
+    b_cuts = [(A, 0, 0, 0), (b, 1050, 0, 0)]
+    clash = hand_plan(SLAB, b_cuts, cuts, clashes=1)
+    assert _rules_hit(checker.check_plan([SLAB], [A, b], HARD, clash)) == ["run_out_clear"]
+    short = HARD.with_overrides({"run_out_mm": {"value": 50, "kind": "never_break"}})
+    assert checker.check_plan([SLAB], [A, b], short, hand_plan(SLAB, b_cuts, cuts)).passed
 
 
 def test_collision_moving_pieces_between_cuts_lifts_it_only_at_a_full_cut():
@@ -123,7 +142,7 @@ def test_collision_moving_pieces_between_cuts_lifts_it_only_at_a_full_cut():
         vcut(1, 1000, 0, 2000, shared=True), vcut(2, 2003.5, 0, 2000),
         hcut(3, 500, 0, 1000), hcut(4, 520, 1003.5, 3000),
     ])
-    may_move = RULES.with_overrides({"pieces_can_be_moved_between_cuts": True})
+    may_move = HARD.with_overrides({"pieces_can_be_moved_between_cuts": True})
     assert checker.check_plan([SLAB], [A, b], may_move, plan).passed
 
 
@@ -142,15 +161,33 @@ def test_valid_single_piece_passes():
     assert checker.check_plan([SLAB], [A], RULES, _one_piece_plan()).passed
 
 
-def test_piece_outside_the_slab_fails():
-    plan = hand_plan(SLAB, [(A, 2500, 0, 0)], [hcut(1, 500, 0, 3000), vcut(2, 2496.5, 0, 2000)])
-    assert "pieces_inside_slab" in _rules_hit(checker.check_plan([SLAB], [A], RULES, plan))
+def test_piece_outside_the_usable_area_is_a_warning_with_the_distance():
+    """UPDATE 2 / 3: in a hand-edited plan a piece past the usable area is
+    a warning with the distance in mm, not an error - but it has to be
+    marked as needing approval."""
+    cuts = [hcut(1, 500, 0, 3000), vcut(2, 2496.5, 0, 2000)]
+    unmarked = hand_plan(SLAB, [(A, 2500, 0, 0)], cuts)
+    hit = _rules_hit(checker.check_plan([SLAB], [A], RULES, unmarked))
+    assert "outside_usable" in hit            # not marked: refused
+
+    marked = hand_plan(SLAB, [(A, 2500, 0, 0)], cuts, outside={"A#1": (500.0, True)})
+    report = checker.check_plan([SLAB], [A], RULES, marked)
+    assert report.passed, [e.message for e in report.errors]
+    (warning,) = [w for w in report.warnings if w.rule == "outside_usable"]
+    assert "500.0 mm" in warning.message and "needs approval" in warning.message
+    assert warning.pieces == ["A#1"]
 
 
 def test_edge_trim_shrinks_the_usable_area():
     trimmed = RULES.with_overrides({"edge_trim_mm": 20})
-    report = checker.check_plan([SLAB], [A], trimmed, _one_piece_plan())
-    assert "pieces_inside_slab" in _rules_hit(report)
+    assert "outside_usable" in _rules_hit(
+        checker.check_plan([SLAB], [A], trimmed, _one_piece_plan()))
+    marked = hand_plan(
+        SLAB, [(A, 0, 0, 0)], [vcut(1, 1000, 0, 2000), hcut(2, 500, 0, 3000)],
+        outside={"A#1": (20.0, True)}, trim=20.0)
+    report = checker.check_plan([SLAB], [A], trimmed, marked)
+    assert report.passed, [e.message for e in report.errors]
+    assert any("20.0 mm" in w.message for w in report.warnings)
 
 
 def test_overlap_fails():

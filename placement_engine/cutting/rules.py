@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 RuleKind = Literal["never_break", "prefer"]
 RuleStatus = Literal["confirmed", "unconfirmed"]
 
-CUTTING_RULES_VERSION = "2"
+CUTTING_RULES_VERSION = "3"
 
 MATERIALS = ("marble", "granite", "quartzite", "other")
 
@@ -111,11 +111,13 @@ class CuttingRules(BaseModel):
         ),
     )
     run_out_mm: LengthRule = LengthRule(
-        value=100.0, kind="never_break", status="unconfirmed",
+        value=100.0, kind="prefer", status="unconfirmed",
         note=(
             "The blade runs this far past the end of a cut. That strip, one "
-            "blade wide, must not touch any piece. It may cross waste, a cut "
-            "line or the slab edge."
+            "blade wide, should not touch any piece. It may cross waste, a "
+            "cut line or the slab edge. A WARNING (clashes are counted per "
+            "slab) until it is confirmed at the machine; set kind to "
+            "never_break to make it a hard rule again."
         ),
     )
     pieces_can_be_moved_between_cuts: SwitchRule = SwitchRule(
@@ -171,6 +173,32 @@ class CuttingRules(BaseModel):
         ),
     )
 
+    cutting_tolerance_mm: LengthRule = LengthRule(
+        value=3.0, kind="prefer", status="unconfirmed",
+        note=(
+            "From the approved floor drawing. Used only when COMPARING sizes "
+            "and positions (does this piece match what was asked, is it "
+            "inside the usable area, is it on the stone). Never used to "
+            "shrink a piece."
+        ),
+    )
+    max_outside_usable_mm: OptionalLengthRule = OptionalLengthRule(
+        value=None, kind="never_break", status="unconfirmed",
+        note=(
+            "How far a piece may reach past the usable rectangle. Not set = "
+            "limited only by the stone outline. A piece never leaves the "
+            "stone outline, whatever this says."
+        ),
+    )
+    outside_usable_no_approval_mm: LengthRule = LengthRule(
+        value=10.0, kind="prefer", status="unconfirmed",
+        note=(
+            "A piece that reaches past the usable rectangle by no more than "
+            "this needs no approval, provided the stone outline is known and "
+            "the piece stays on the stone."
+        ),
+    )
+
     # -- convenience accessors (plain values) ------------------------------
 
     @property
@@ -184,6 +212,15 @@ class CuttingRules(BaseModel):
     @property
     def run_out(self) -> float:
         return float(self.run_out_mm.value)
+
+    @property
+    def run_out_is_hard(self) -> bool:
+        """True when a run-out clash rejects a plan instead of warning."""
+        return self.run_out_mm.kind == "never_break" and self.run_out_mm.value > 0
+
+    @property
+    def tolerance(self) -> float:
+        return float(self.cutting_tolerance_mm.value)
 
     @model_validator(mode="after")
     def _consistent(self) -> "CuttingRules":

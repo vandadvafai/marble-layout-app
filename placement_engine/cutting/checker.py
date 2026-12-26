@@ -1,33 +1,44 @@
 """Independent check of a cut plan.
 
 This module deliberately shares NO logic with the planner: it does not
-import ``cuts``, ``offcuts`` or ``suggest``. It only looks at the
-finished plan (piece positions, cut lines, offcuts) and the job (slabs,
-pieces, rules) and re-measures everything from scratch.
+import ``cuts``, ``offcuts``, ``shapes`` or ``suggest``. It only looks at
+the finished plan (piece positions, cut lines, offcuts) and the job
+(slabs, pieces, rules) and re-measures everything from scratch.
 
 Used for every option before it is returned or exported, and for plans
 the designer has edited by hand.
 
 Checks:
 
-* every piece lies inside the usable slab area;
-* piece sizes are unchanged (only a permitted 90-degree turn);
-* no two pieces overlap, and neighbours are at least one blade apart;
-* no piece touches a defect marked "avoid";
-* a piece pinned to a slab is on that slab;
 * every piece is placed exactly once or reported as not placed;
-* every piece side that is not on the slab edge has a cut along it;
-* no cut goes through a piece;
+* a slab is only used when it is cleared for cutting;
+* a piece pinned to a slab is on that slab, a piece that needs a slab
+  group is on a slab of that group, a vein-locked piece has not moved;
+* piece sizes are unchanged (compared with the cutting tolerance; only a
+  permitted 90-degree turn);
+* no piece leaves the real stone outline (when one is known);
+* a piece past the usable rectangle is a WARNING with the distance in
+  mm, and must be marked as needing approval when it does;
+* no two pieces overlap — measured on their real outlines — and
+  neighbours are at least one blade apart;
+* no piece lies over a defect that must be avoided (blue, or marked
+  "avoid"); a piece over a repairable defect (resin) is a warning;
+* every side of a sawn piece that is not on the slab edge has a cut
+  along it, and no cut goes through a piece;
 * THE COLLISION RULE — the strip one blade wide and ``run_out`` long
-  beyond each end of every cut touches no piece;
-* cuts marked edge-to-edge really run from slab edge to slab edge;
+  beyond each end of every cut touches no piece. Warning or error
+  according to the rule's kind; the clashes are counted per slab;
+* cuts marked edge-to-edge really run from edge to edge;
 * offcuts are real leftover stone and are classified correctly;
-* the reported figures match the geometry.
+* the reported figures match the geometry, and nothing is "approved".
 """
 
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from typing import Iterable, Optional, Sequence
+
+from shapely.geometry import Point, Polygon
+from shapely.geometry import box as _shapely_box
 
 from placement_engine.cutting.plan_models import (
     CheckIssue,
@@ -44,9 +55,14 @@ TOL = 0.01  # mm
 
 CHECKS = (
     "every_piece_once",
+    "slab_status",
     "slab_assignment",
+    "slab_group",
+    "pattern",
+    "vein_locked",
     "sizes_unchanged",
-    "pieces_inside_slab",
+    "on_stone",
+    "outside_usable",
     "no_overlap",
     "blade_gap",
     "avoid_defects",
@@ -56,6 +72,7 @@ CHECKS = (
     "edge_to_edge_claims",
     "offcuts",
     "figures",
+    "approved",
 )
 
 Box = tuple[float, float, float, float]  # x1, y1, x2, y2
@@ -81,6 +98,93 @@ def _shoelace(points: Sequence[Sequence[float]]) -> float:
         x2, y2 = points[(i + 1) % n]
         total += x1 * y2 - x2 * y1
     return abs(total) / 2.0
+
+
+def _poly(points: Optional[Sequence[Sequence[float]]]) -> Optional[Polygon]:
+    if not points or len(points) < 3:
+        return None
+    poly = Polygon([(float(a), float(b)) for a, b in points])
+    if not poly.is_valid:
+        poly = poly.buffer(0)
+    if poly.is_empty or poly.area <= 1e-6:
+        return None
+    if poly.geom_type != "Polygon":
+        poly = max(poly.geoms, key=lambda g: g.area)
+    return poly
+
+
+def _parts(geom) -> Iterable[Polygon]:
+    if geom.is_empty:
+        return
+    if geom.geom_type == "Polygon":
+        yield geom
+    elif hasattr(geom, "geoms"):
+        for g in geom.geoms:
+            yield from _parts(g)
+
+
+def _past_stone(geom, stone: Polygon) -> float:
+    """How far ``geom`` reaches past the stone outline, in mm."""
+    extra = geom.difference(stone)
+    if extra.is_empty or extra.area <= 1e-4:
+        return 0.0
+    worst = 0.0
+    for part in _parts(extra):
+        for c in part.exterior.coords:
+            worst = max(worst, Point(c).distance(stone))
+    return worst
+
+
+class _Shape:
+    """The stone one placed piece takes, as the checker measures it: the
+    real outline, or the full rectangle for a plain rectangle and for a
+    piece that is cut whole."""
+
+    def __init__(self, label: str, rect: Box, poly: Optional[Polygon],
+                 sawn: bool) -> None:
+        self.label = label
+        self.poly = poly
+        self.box: Box = tuple(poly.bounds) if poly is not None else rect
+        self.sawn = sawn  # cut out with straight saw cuts along its rectangle
+        self._shrunk = None
+        self._geom = None
+
+    @property
+    def geom(self):
+        if self._geom is None:
+            self._geom = self.poly if self.poly is not None else _shapely_box(*self.box)
+        return self._geom
+
+    @property
+    def shrunk(self):
+        if self._shrunk is None:
+            self._shrunk = self.geom.buffer(-TOL, join_style=2)
+        return self._shrunk
+
+    def hits_box(self, other: Box) -> bool:
+        if not _area_overlap(self.box, other):
+            return False
+        if self.poly is None:
+            return True
+        return self.shrunk.intersects(_shapely_box(*other))
+
+    def hits(self, other: "_Shape") -> bool:
+        if not _area_overlap(self.box, other.box):
+            return False
+        if self.poly is None and other.poly is None:
+            return True
+        if self.poly is not None:
+            return self.shrunk.intersects(other.geom)
+        return other.shrunk.intersects(self.geom)
+
+    def covers_point(self, x: float, y: float) -> bool:
+        if self.poly is None:
+            return (self.box[0] + TOL < x < self.box[2] - TOL
+                    and self.box[1] + TOL < y < self.box[3] - TOL)
+        return self.shrunk.contains(Point(x, y))
+
+    def gap_to(self, other: "_Shape") -> float:
+        return self.geom.distance(other.geom)
 
 
 class _Report:
@@ -111,9 +215,10 @@ class _Report:
 
 class _CutGeom:
     """A cut as the checker sees it: a blade band and where it starts and
-    ends along its direction."""
+    ends along its direction. ``frame`` is where the stone ends: the slab
+    rectangle, or the bounding box of the real stone outline."""
 
-    def __init__(self, cut: Cut, slab_length: float, slab_width: float) -> None:
+    def __init__(self, cut: Cut, frame: Box) -> None:
         self.cut = cut
         (x1, y1), (x2, y2) = cut.start_mm, cut.end_mm
         self.valid = True
@@ -122,18 +227,18 @@ class _CutGeom:
             self.horizontal = True
             self.a0, self.a1 = min(x1, x2), max(x1, x2)
             self.band_lo, self.band_hi = y1 - half, y1 + half
-            self.along_max = slab_length
+            self.along_min, self.along_max = frame[0], frame[2]
         elif abs(x1 - x2) <= TOL and abs(y1 - y2) > TOL:
             self.horizontal = False
             self.a0, self.a1 = min(y1, y2), max(y1, y2)
             self.band_lo, self.band_hi = x1 - half, x1 + half
-            self.along_max = slab_width
+            self.along_min, self.along_max = frame[1], frame[3]
         else:
             self.valid = False
             self.horizontal = True
             self.a0 = self.a1 = self.band_lo = self.band_hi = 0.0
-            self.along_max = slab_length
-        self.starts_on_edge = self.a0 <= TOL
+            self.along_min, self.along_max = frame[0], frame[2]
+        self.starts_on_edge = self.a0 <= self.along_min + TOL
         self.ends_on_edge = self.a1 >= self.along_max - TOL
 
     @property
@@ -163,12 +268,12 @@ class _CutGeom:
 
 def check_run_out(
     slab_id: str,
-    piece_boxes: Sequence[tuple[str, Box]],
+    shapes: Sequence[_Shape],
     cuts: Sequence[_CutGeom],
     rules: CuttingRules,
     report: _Report,
-) -> None:
-    """THE COLLISION RULE, on its own.
+) -> int:
+    """THE COLLISION RULE, on its own. Returns the number of clashes.
 
     The blade runs ``run_out`` mm past the end of a cut. That strip, one
     blade wide, may cross waste, another cut line or the slab edge, but
@@ -177,17 +282,24 @@ def check_run_out(
     unless the factory moves pieces between cuts
     (``pieces_can_be_moved_between_cuts``) and the earlier cut ran from
     edge to edge.
+
+    A clash is an error when the rule's kind is ``never_break`` and a
+    warning otherwise. Either way each one is reported with its slab and
+    pieces, and counted.
     """
     run_out = rules.run_out_mm.value
     may_move = rules.pieces_can_be_moved_between_cuts.value
+    hard = rules.run_out_mm.kind == "never_break"
+    clashes = 0
     for g in cuts:
         if not g.valid:
             continue
         for which, strip, end_pos in g.run_out_strips(run_out):
             if may_move and _ends_at_earlier_full_cut(g, end_pos, cuts):
                 continue
-            hit = [label for label, box in piece_boxes if _area_overlap(strip, box)]
+            hit = [s.label for s in shapes if s.hits_box(strip)]
             if hit:
+                clashes += 1
                 report.by_kind(
                     rules.run_out_mm.kind, "run_out_clear",
                     (
@@ -195,9 +307,12 @@ def check_run_out(
                         f"slab and the blade would run on into piece(s) "
                         f"{', '.join(hit)}: less than {run_out:g} mm of clear "
                         f"run-out beyond its {which}."
+                        + ("" if hard else
+                           " (Warning until the run-out is confirmed at the machine.)")
                     ),
                     slab_id, hit,
                 )
+    return clashes
 
 
 def _ends_at_earlier_full_cut(
@@ -222,12 +337,19 @@ def check_plan(
     pieces: Sequence[PieceSpec],
     rules: CuttingRules,
     plan: PlanOption,
+    *,
+    pattern: str = "random",
 ) -> CheckReport:
     report = _Report()
     slab_by_id = {s.slab_id: s for s in slabs}
     piece_by_key = {p.key: p for p in pieces}
-    blade = rules.blade_width_mm.value
-    trim = rules.edge_trim_mm.value
+
+    if plan.approved:
+        report.error(
+            "approved",
+            "The plan is marked approved. The engine only makes suggestions; "
+            "approval happens outside it.",
+        )
 
     # -- every piece placed once or reported --------------------------------
     seen: dict[str, int] = {}
@@ -249,7 +371,7 @@ def check_plan(
         if k not in seen:
             report.error("every_piece_once", f"Piece {k} is neither placed nor reported as not placed.", None, [k])
 
-    total_cuts = total_shared = total_stops = 0
+    totals = {"cuts": 0, "shared": 0, "stops": 0, "clashes": 0, "outside": 0, "approval": 0}
     slab_ids_seen: set[str] = set()
     for sp in plan.slabs:
         spec = slab_by_id.get(sp.slab_id)
@@ -267,10 +389,23 @@ def check_plan(
                 f"in the request but {sp.length_mm:g} x {sp.width_mm:g} mm in the plan.",
                 sp.slab_id,
             )
-        cuts, shared, stops = _check_slab(spec, sp, piece_by_key, rules, blade, trim, report)
-        total_cuts += cuts
-        total_shared += shared
-        total_stops += stops
+        if sp.pieces and not spec.cleared:
+            report.error(
+                "slab_status",
+                f"Slab {sp.slab_id!r} is not cleared for cutting (status "
+                f"{spec.status or 'missing'!r}) but the plan cuts "
+                f"{len(sp.pieces)} piece(s) from it.",
+                sp.slab_id, [piece_key(p.code, p.instance) for p in sp.pieces],
+            )
+        elif sp.pieces and spec.status == "cracked_ok":
+            report.warn(
+                "slab_status",
+                f"Slab {sp.slab_id!r} is cracked but released for cutting: "
+                "check where the crack runs.", sp.slab_id,
+            )
+        got = _check_slab(spec, sp, piece_by_key, rules, pattern, report)
+        for name, value in got.items():
+            totals[name] += value
 
     # -- option figures ------------------------------------------------------
     fig = plan.figures
@@ -279,21 +414,36 @@ def check_plan(
         ("pieces_placed", fig.pieces_placed, placed),
         ("pieces_not_placed", fig.pieces_not_placed, len(plan.unplaced)),
         ("slabs_used", fig.slabs_used, len(plan.slabs)),
-        ("cuts", fig.cuts, total_cuts),
-        ("shared_cuts", fig.shared_cuts, total_shared),
-        ("cuts_stopping_inside", fig.cuts_stopping_inside, total_stops),
+        ("cuts", fig.cuts, totals["cuts"]),
+        ("shared_cuts", fig.shared_cuts, totals["shared"]),
+        ("cuts_stopping_inside", fig.cuts_stopping_inside, totals["stops"]),
+        ("run_out_clashes", fig.run_out_clashes, totals["clashes"]),
+        ("pieces_outside_usable", fig.pieces_outside_usable, totals["outside"]),
+        ("pieces_needing_approval", fig.pieces_needing_approval, totals["approval"]),
     ):
         if claimed != real:
             report.error("figures", f"Figure {name} says {claimed} but the plan has {real}.")
+    if plan.stays_inside_usable != (totals["outside"] == 0):
+        report.error(
+            "figures",
+            f"The plan says it {'stays' if plan.stays_inside_usable else 'does not stay'} "
+            f"inside the usable area, but {totals['outside']} piece(s) reach past it.",
+        )
 
+    not_checked = rules.not_checked() + [
+        "manufacturability of non-rectangular outlines (inside corners, curves)",
+        "blade run-out along the edges of pieces that are cut from a DXF outline",
+    ]
+    if any(s.outline is None for s in slabs):
+        not_checked.append(
+            "whether a piece is on the stone, for slabs sent without a stone outline"
+        )
     return CheckReport(
         passed=not report.errors,
         errors=report.errors,
         warnings=report.warnings,
         checks_run=list(CHECKS),
-        not_checked=rules.not_checked() + [
-            "manufacturability of non-rectangular outlines (inside corners, curves)",
-        ],
+        not_checked=not_checked,
     )
 
 
@@ -302,68 +452,170 @@ def _check_slab(
     sp: SlabPlan,
     piece_by_key: dict[str, PieceSpec],
     rules: CuttingRules,
-    blade: float,
-    trim: float,
+    pattern: str,
     report: _Report,
-) -> tuple[int, int, int]:
+) -> dict[str, int]:
     sid = spec.slab_id
     length, width = spec.length_mm, spec.width_mm
-    boxes: list[tuple[str, Box]] = []
+    blade = rules.blade_width_mm.value
+    trim = rules.edge_trim_mm.value
+    tol = rules.cutting_tolerance_mm.value
+    allow = rules.outside_usable_no_approval_mm.value
+    max_out = rules.max_outside_usable_mm
+    usable: Box = (trim, trim, length - trim, width - trim)
+    stone = _poly(spec.outline)
+    if spec.outline and stone is None:
+        report.warn("on_stone", f"Slab {sid!r}: the stone outline is not a usable polygon and was ignored.", sid)
+    if stone is not None:
+        sb = stone.bounds
+        frame: Box = (
+            min(sb[0], usable[0]), min(sb[1], usable[1]),
+            max(sb[2], usable[2]), max(sb[3], usable[3]),
+        )
+    else:
+        frame = (0.0, 0.0, length, width)
+
+    shapes: list[_Shape] = []
     used_mm2 = 0.0
+    outside_n = 0
+    approval_n = 0
 
     for pp in sp.pieces:
         k = piece_key(pp.code, pp.instance)
-        box = _box(pp.x_mm, pp.y_mm, pp.length_mm, pp.width_mm)
-        boxes.append((k, box))
         want = piece_by_key.get(k)
+        rect = _box(pp.x_mm, pp.y_mm, pp.length_mm, pp.width_mm)
+        whole = want.cut_whole if want is not None else pp.cut_whole
+        poly = None
+        if pp.outline_mm and not whole:
+            poly = _poly(pp.outline_mm)
+            if poly is None:
+                report.error("sizes_unchanged", f"Piece {k}: its outline is not a usable polygon.", sid, [k])
+        shape = _Shape(k, rect, poly, sawn=poly is None)
+        shapes.append(shape)
         used_mm2 += _shoelace(pp.outline_mm) if pp.outline_mm else pp.length_mm * pp.width_mm
         if want is not None:
-            _check_piece(spec, pp, k, want, rules, report)
-        # inside the usable area
-        if (box[0] < trim - TOL or box[1] < trim - TOL
-                or box[2] > length - trim + TOL or box[3] > width - trim + TOL):
+            _check_piece(spec, pp, k, want, rules, pattern, report)
+
+        # -- on the stone, and inside the usable rectangle -------------------
+        b = shape.box
+        out = max(usable[0] - b[0], b[2] - usable[2], usable[1] - b[1], b[3] - usable[3], 0.0)
+        off_stone = False
+        if stone is not None:
+            past = _past_stone(shape.geom, stone)
+            if past > tol + TOL:
+                off_stone = True
+                report.error(
+                    "on_stone",
+                    f"Piece {k} reaches {past:.1f} mm past the stone outline "
+                    f"of slab {sid!r}. A piece may never leave the stone.",
+                    sid, [k],
+                )
+        is_outside = out > tol + TOL
+        needs = is_outside and (stone is None or out > allow + TOL)
+        if is_outside:
+            outside_n += 1
+            if needs:
+                approval_n += 1
+            if max_out.value is not None and out > max_out.value + tol:
+                report.by_kind(
+                    max_out.kind, "outside_usable",
+                    f"Piece {k} reaches {out:.1f} mm past the usable area of "
+                    f"slab {sid!r}; the most allowed is {max_out.value:g} mm.",
+                    sid, [k],
+                )
+            elif not off_stone:
+                if stone is None:
+                    tail = (
+                        "needs approval. The stone outline was not sent, so "
+                        "it is not known whether the piece is on the stone."
+                    )
+                elif needs:
+                    tail = "it stays on the stone, but needs approval."
+                else:
+                    tail = (
+                        f"it stays on the stone and is within the {allow:g} mm "
+                        "allowance, so no approval is needed."
+                    )
+                report.warn(
+                    "outside_usable",
+                    f"Piece {k} reaches {out:.1f} mm past the usable area of "
+                    f"slab {sid!r} ({usable[2] - usable[0]:g} x "
+                    f"{usable[3] - usable[1]:g} mm): {tail}",
+                    sid, [k],
+                )
+        if abs(pp.outside_usable_mm - (out if out > 0.05 else 0.0)) > 0.11:
             report.error(
-                "pieces_inside_slab",
-                f"Piece {k} reaches outside the usable area of slab {sid!r} "
-                f"({length - 2 * trim:g} x {width - 2 * trim:g} mm).",
+                "figures",
+                f"Piece {k} says it reaches {pp.outside_usable_mm:g} mm past "
+                f"the usable area; measured {out:.1f} mm.", sid, [k],
+            )
+        if pp.needs_approval != needs:
+            report.error(
+                "outside_usable",
+                f"Piece {k} on slab {sid!r} "
+                + ("reaches past the usable area and must be marked as needing approval."
+                   if needs else "is marked as needing approval but does not need it."),
                 sid, [k],
             )
-        # defects marked "avoid"
+
+        # -- defects ----------------------------------------------------------
         for d in spec.defects:
-            if d.action == "avoid" and _area_overlap(box, _box(d.x, d.y, d.w, d.h)):
+            if d.size_known:
+                hit = shape.hits_box(_box(d.x, d.y, d.w, d.h))
+            else:
+                hit = shape.covers_point(d.x, d.y)
+            if not hit:
+                continue
+            what = d.type.strip() or f"marked {d.action!r}"
+            if d.action == "avoid":
                 report.error(
                     "avoid_defects",
-                    f"Piece {k} on slab {sid!r} touches defect {d.defect_id!r}, "
-                    "which is marked 'avoid'.",
+                    f"Piece {k} on slab {sid!r} lies over defect "
+                    f"{d.defect_id!r} ({what}), which must be avoided.",
+                    sid, [k],
+                )
+            else:
+                report.warn(
+                    "avoid_defects",
+                    f"Piece {k} on slab {sid!r} lies over defect "
+                    f"{d.defect_id!r} ({what}): allowed, to be repaired or "
+                    "accepted."
+                    + ("" if d.size_known else
+                       " The size of the damage is not known - please measure it."),
                     sid, [k],
                 )
 
     # -- overlaps and the blade gap -----------------------------------------
-    for i in range(len(boxes)):
-        ka, a = boxes[i]
-        for j in range(i + 1, len(boxes)):
-            kb, b = boxes[j]
-            if _area_overlap(a, b):
+    for i in range(len(shapes)):
+        a = shapes[i]
+        for j in range(i + 1, len(shapes)):
+            b = shapes[j]
+            if a.hits(b):
                 report.error(
                     "no_overlap",
-                    f"Pieces {ka} and {kb} overlap on slab {sid!r}.", sid, [ka, kb],
+                    f"Pieces {a.label} and {b.label} overlap on slab {sid!r}.",
+                    sid, [a.label, b.label],
                 )
                 continue
-            x_gap = max(b[0] - a[2], a[0] - b[2])
-            y_gap = max(b[1] - a[3], a[1] - b[3])
-            side_by_side = min(a[3], b[3]) - max(a[1], b[1]) > TOL
-            stacked = min(a[2], b[2]) - max(a[0], b[0]) > TOL
-            gap = x_gap if side_by_side else (y_gap if stacked else None)
+            if a.poly is None and b.poly is None:
+                x_gap = max(b.box[0] - a.box[2], a.box[0] - b.box[2])
+                y_gap = max(b.box[1] - a.box[3], a.box[1] - b.box[3])
+                side_by_side = min(a.box[3], b.box[3]) - max(a.box[1], b.box[1]) > TOL
+                stacked = min(a.box[2], b.box[2]) - max(a.box[0], b.box[0]) > TOL
+                gap = x_gap if side_by_side else (y_gap if stacked else None)
+            else:
+                gap = a.gap_to(b)
             if gap is not None and gap < blade - TOL:
                 report.by_kind(
                     rules.blade_width_mm.kind, "blade_gap",
-                    f"Pieces {ka} and {kb} on slab {sid!r} are {gap:.2f} mm "
-                    f"apart; the blade needs {blade:g} mm.",
-                    sid, [ka, kb],
+                    f"Pieces {a.label} and {b.label} on slab {sid!r} are "
+                    f"{gap:.2f} mm apart; the blade needs {blade:g} mm.",
+                    sid, [a.label, b.label],
                 )
 
     # -- cuts ----------------------------------------------------------------
-    geoms = [_CutGeom(c, length, width) for c in sp.cuts]
+    geoms = [_CutGeom(c, frame) for c in sp.cuts]
+    sawn = [s for s in shapes if s.sawn]
     max_len = rules.max_cut_length_mm
     shared_real = 0
     stops_real = 0
@@ -378,9 +630,9 @@ def _check_slab(
                 f"Cut {c.order} on slab {sid!r} uses a {c.blade_width_mm:g} mm "
                 f"blade; the rules say {blade:g} mm.", sid,
             )
-        if g.a0 < -TOL or g.a1 > g.along_max + TOL:
+        if g.a0 < g.along_min - TOL or g.a1 > g.along_max + TOL:
             report.error("cuts_cover_pieces", f"Cut {c.order} runs off slab {sid!r}.", sid)
-        hit = [k for k, box in boxes if _area_overlap(g.kerf(), box)]
+        hit = [s.label for s in shapes if s.hits_box(g.kerf())]
         if hit:
             report.error(
                 "cuts_clear_of_pieces",
@@ -402,7 +654,7 @@ def _check_slab(
             )
         if not g.edge_to_edge:
             stops_real += 1
-        served = _pieces_along(g, boxes)
+        served = _pieces_along(g, sawn)
         is_shared = len(served) >= 2
         if is_shared:
             shared_real += 1
@@ -422,11 +674,11 @@ def _check_slab(
                 f"the maximum is {max_len.value:g} mm.", sid,
             )
 
-    _check_cover(sid, boxes, geoms, length, width, report)
-    check_run_out(sid, boxes, geoms, rules, report)
+    _check_cover(sid, sawn, geoms, frame, report)
+    clashes = check_run_out(sid, shapes, geoms, rules, report)
 
     # -- offcuts -------------------------------------------------------------
-    _check_offcuts(spec, sp, boxes, geoms, rules, trim, report)
+    _check_offcuts(spec, sp, shapes, geoms, rules, usable, stone, report)
 
     # -- slab figures --------------------------------------------------------
     if abs(sp.used_area_m2 - used_mm2 / 1e6) > 1e-4:
@@ -435,29 +687,79 @@ def _check_slab(
     real_waste = 100.0 * (1.0 - used_mm2 / slab_area) if slab_area else 0.0
     if abs(sp.waste_pct - real_waste) > 0.02:
         report.error("figures", f"Slab {sid!r}: waste % does not match the pieces.", sid)
+    usable_area = max(usable[2] - usable[0], 0.0) * max(usable[3] - usable[1], 0.0)
+    if abs(sp.usable_area_m2 - usable_area / 1e6) > 1e-4:
+        report.error("figures", f"Slab {sid!r}: usable area does not match the slab.", sid)
     if sp.shared_cuts != shared_real:
         report.error("figures", f"Slab {sid!r}: says {sp.shared_cuts} shared cuts, the lines show {shared_real}.", sid)
     if sp.cuts_stopping_inside != stops_real:
         report.error("figures", f"Slab {sid!r}: says {sp.cuts_stopping_inside} cuts stop inside the slab, the lines show {stops_real}.", sid)
-    return len(geoms), shared_real, stops_real
+    if sp.run_out_clashes != clashes:
+        report.error("figures", f"Slab {sid!r}: says {sp.run_out_clashes} run-out clashes, the lines show {clashes}.", sid)
+    if sp.pieces_outside_usable != outside_n:
+        report.error("figures", f"Slab {sid!r}: says {sp.pieces_outside_usable} piece(s) reach past the usable area, measured {outside_n}.", sid)
+    return {
+        "cuts": len(geoms), "shared": shared_real, "stops": stops_real,
+        "clashes": clashes, "outside": outside_n, "approval": approval_n,
+    }
+
+
+def _turned(px: float, py: float, length: float, width: float, rot: int) -> tuple[float, float]:
+    """A point of the piece's own frame after an anticlockwise turn,
+    measured from the bottom-left corner of the turned rectangle."""
+    if rot == 90:
+        return width - py, px
+    if rot == 180:
+        return length - px, width - py
+    if rot == 270:
+        return py, length - px
+    return px, py
 
 
 def _check_piece(
     spec: SlabSpec, pp: PlacedPiece, k: str, want: PieceSpec,
-    rules: CuttingRules, report: _Report,
+    rules: CuttingRules, pattern: str, report: _Report,
 ) -> None:
     sid = spec.slab_id
+    tol = rules.cutting_tolerance_mm.value
     if want.slab_id is not None and want.slab_id != sid:
         report.error(
             "slab_assignment",
             f"Piece {k} belongs on slab {want.slab_id!r} but is placed on {sid!r}.",
             sid, [k],
         )
-    same = (abs(pp.length_mm - want.length_mm) <= TOL
-            and abs(pp.width_mm - want.width_mm) <= TOL)
-    turned = (abs(pp.length_mm - want.width_mm) <= TOL
-              and abs(pp.width_mm - want.length_mm) <= TOL)
-    square = abs(want.length_mm - want.width_mm) <= TOL
+    if want.slab_id is None and pattern == "fixed":
+        report.error(
+            "pattern",
+            f"The pattern is 'fixed' but piece {k} names no slab, so it may "
+            "not be given one.", sid, [k],
+        )
+    if want.required_group is not None and spec.slab_group != want.required_group:
+        report.error(
+            "slab_group",
+            f"Piece {k} needs a slab of group {want.required_group!r} but "
+            f"slab {sid!r} is group {spec.slab_group!r}.", sid, [k],
+        )
+    if want.vein_locked and (
+        abs(pp.x_mm - (want.locked_x or 0.0)) > 0.05
+        or abs(pp.y_mm - (want.locked_y or 0.0)) > 0.05
+        or pp.rotation_deg != want.locked_rotation
+    ):
+        report.error(
+            "vein_locked",
+            f"Piece {k} is vein-locked at ({want.locked_x:g}, {want.locked_y:g}) "
+            f"mm, {want.locked_rotation} degrees, but the plan has it at "
+            f"({pp.x_mm:g}, {pp.y_mm:g}) mm, {pp.rotation_deg} degrees.",
+            sid, [k],
+        )
+
+    def near(a: float, b: float, limit: float) -> bool:
+        return abs(a - b) <= limit
+
+    same = near(pp.length_mm, want.length_mm, tol) and near(pp.width_mm, want.width_mm, tol)
+    turned = near(pp.length_mm, want.width_mm, tol) and near(pp.width_mm, want.length_mm, tol)
+    square = near(want.length_mm, want.width_mm, tol)
+    stated_turn = pp.rotation_deg in (90, 270)
     if not (same or turned):
         report.error(
             "sizes_unchanged",
@@ -465,15 +767,27 @@ def _check_piece(
             f"but is {pp.length_mm:g} x {pp.width_mm:g} mm in the plan.",
             sid, [k],
         )
-    elif not square:
-        is_turned = turned and not same
-        if is_turned != (pp.rotation_deg == 90):
+    else:
+        is_turned = stated_turn if square else (turned and not same)
+        a, b = (want.width_mm, want.length_mm) if is_turned else (want.length_mm, want.width_mm)
+        diff = max(abs(pp.length_mm - a), abs(pp.width_mm - b))
+        if diff > TOL:
+            report.warn(
+                "sizes_unchanged",
+                f"Piece {k} is {pp.length_mm:g} x {pp.width_mm:g} mm in the plan, "
+                f"{diff:.2f} mm off the size asked for ({want.length_mm:g} x "
+                f"{want.width_mm:g} mm). That is within the {tol:g} mm cutting "
+                "tolerance, but a piece should not be made smaller on purpose.",
+                sid, [k],
+            )
+        if not square and is_turned != stated_turn:
             report.error(
                 "sizes_unchanged",
                 f"Piece {k}: the stated rotation ({pp.rotation_deg} degrees) does "
                 "not match the way it lies on the slab.", sid, [k],
             )
-        if is_turned and not (rules.allow_rotation_90.value and want.can_rotate):
+        if (is_turned and not square and not want.vein_locked
+                and not (rules.allow_rotation_90.value and want.can_rotate)):
             report.by_kind(
                 rules.allow_rotation_90.kind, "sizes_unchanged",
                 f"Piece {k} is turned 90 degrees but rotation is not allowed for it.",
@@ -486,10 +800,33 @@ def _check_piece(
                 or max(xs) > pp.x_mm + pp.length_mm + TOL
                 or max(ys) > pp.y_mm + pp.width_mm + TOL):
             report.error("sizes_unchanged", f"Piece {k}: its outline reaches outside its own rectangle.", sid, [k])
-        if want.outline and abs(_shoelace(pp.outline_mm) - _shoelace(want.outline)) > 1.0:
-            report.error("sizes_unchanged", f"Piece {k}: its outline is not the one that was asked for.", sid, [k])
+        if want.outline:
+            given = _poly(pp.outline_mm)
+            expected = _poly([
+                (pp.x_mm + tx, pp.y_mm + ty)
+                for tx, ty in (
+                    _turned(px, py, want.length_mm, want.width_mm, pp.rotation_deg)
+                    for px, py in want.outline
+                )
+            ])
+            if (given is None or expected is None
+                    or given.symmetric_difference(expected).area
+                    > 1.0 + 0.02 * expected.length):
+                report.error(
+                    "sizes_unchanged",
+                    f"Piece {k}: its outline is not the one that was asked "
+                    "for, turned and placed as the plan says.", sid, [k],
+                )
+        else:
+            report.error("sizes_unchanged", f"Piece {k}: the plan gives it an outline that was not asked for.", sid, [k])
     elif want.outline:
         report.error("sizes_unchanged", f"Piece {k}: the requested outline is missing from the plan.", sid, [k])
+    if pp.cut_whole != want.cut_whole:
+        report.error(
+            "sizes_unchanged",
+            f"Piece {k}: the plan says cut_whole = {pp.cut_whole}, the request "
+            f"says {want.cut_whole}.", sid, [k],
+        )
 
     narrow = min(want.length_mm, want.width_mm)
     min_side = rules.min_piece_side_mm
@@ -519,36 +856,39 @@ def _check_piece(
             )
 
 
-def _pieces_along(g: _CutGeom, boxes: Sequence[tuple[str, Box]]) -> set[str]:
-    """Pieces that have a side lying against this cut's blade band."""
+def _pieces_along(g: _CutGeom, sawn: Sequence[_Shape]) -> set[str]:
+    """Sawn pieces that have a side lying against this cut's blade band."""
     out: set[str] = set()
-    for k, (x1, y1, x2, y2) in boxes:
+    for s in sawn:
+        x1, y1, x2, y2 = s.box
         if g.horizontal:
             lo, hi, s0, s1 = y1, y2, x1, x2
         else:
             lo, hi, s0, s1 = x1, x2, y1, y2
         against = abs(hi - g.band_lo) <= TOL or abs(lo - g.band_hi) <= TOL
         if against and min(s1, g.a1) - max(s0, g.a0) > TOL:
-            out.add(k)
+            out.add(s.label)
     return out
 
 
 def _check_cover(
-    sid: str, boxes: Sequence[tuple[str, Box]], geoms: Sequence[_CutGeom],
-    length: float, width: float, report: _Report,
+    sid: str, sawn: Sequence[_Shape], geoms: Sequence[_CutGeom],
+    frame: Box, report: _Report,
 ) -> None:
-    """Every piece side that is not on the slab edge needs a cut right
-    along it, for its whole length."""
-    for k, (x1, y1, x2, y2) in boxes:
+    """Every side of a sawn piece that is not on the slab edge needs a
+    cut right along it, for its whole length on the stone."""
+    fx0, fy0, fx1, fy1 = frame
+    for s in sawn:
+        x1, y1, x2, y2 = s.box
         sides = []
-        if x1 > TOL:
-            sides.append(("left", False, x1, True, y1, y2))
-        if x2 < length - TOL:
-            sides.append(("right", False, x2, False, y1, y2))
-        if y1 > TOL:
-            sides.append(("bottom", True, y1, True, x1, x2))
-        if y2 < width - TOL:
-            sides.append(("top", True, y2, False, x1, x2))
+        if x1 > fx0 + TOL:
+            sides.append(("left", False, x1, True, max(y1, fy0), min(y2, fy1)))
+        if x2 < fx1 - TOL:
+            sides.append(("right", False, x2, False, max(y1, fy0), min(y2, fy1)))
+        if y1 > fy0 + TOL:
+            sides.append(("bottom", True, y1, True, max(x1, fx0), min(x2, fx1)))
+        if y2 < fy1 - TOL:
+            sides.append(("top", True, y2, False, max(x1, fx0), min(x2, fx1)))
         for name, horizontal, coord, band_below, s0, s1 in sides:
             spans = sorted(
                 (g.a0, g.a1) for g in geoms
@@ -563,8 +903,8 @@ def _check_cover(
             if reach < s1 - TOL:
                 report.error(
                     "cuts_cover_pieces",
-                    f"Piece {k} on slab {sid!r}: its {name} side has no cut "
-                    "along its whole length.", sid, [k],
+                    f"Piece {s.label} on slab {sid!r}: its {name} side has no cut "
+                    "along its whole length.", sid, [s.label],
                 )
 
 
@@ -577,11 +917,12 @@ def _classify(length_mm: float, width_mm: float, ownership: str, rules: CuttingR
 
 
 def _check_offcuts(
-    spec: SlabSpec, sp: SlabPlan, boxes: Sequence[tuple[str, Box]],
-    geoms: Sequence[_CutGeom], rules: CuttingRules, trim: float, report: _Report,
+    spec: SlabSpec, sp: SlabPlan, shapes: Sequence[_Shape],
+    geoms: Sequence[_CutGeom], rules: CuttingRules, usable: Box,
+    stone: Optional[Polygon], report: _Report,
 ) -> None:
     sid = spec.slab_id
-    taken: list[tuple[str, Box]] = [(f"piece {k}", b) for k, b in boxes]
+    taken: list[tuple[str, Box]] = []
     for g in geoms:
         if not g.valid:
             continue
@@ -591,14 +932,20 @@ def _check_offcuts(
     off_boxes: list[Box] = []
     for n, o in enumerate(sp.offcuts, start=1):
         box = _box(o.x_mm, o.y_mm, o.length_mm, o.width_mm)
-        if (box[0] < trim - TOL or box[1] < trim - TOL
-                or box[2] > spec.length_mm - trim + TOL
-                or box[3] > spec.width_mm - trim + TOL):
+        if (box[0] < usable[0] - TOL or box[1] < usable[1] - TOL
+                or box[2] > usable[2] + TOL or box[3] > usable[3] + TOL):
             report.error("offcuts", f"Offcut {n} on slab {sid!r} reaches outside the usable area.", sid)
-        for what, other in taken:
-            if _area_overlap(box, other):
-                report.error("offcuts", f"Offcut {n} on slab {sid!r} overlaps {what}.", sid)
+        if stone is not None and _past_stone(_shapely_box(*box), stone) > 1.0:
+            report.error("offcuts", f"Offcut {n} on slab {sid!r} reaches past the stone outline.", sid)
+        for s in shapes:
+            if s.hits_box(box):
+                report.error("offcuts", f"Offcut {n} on slab {sid!r} overlaps piece {s.label}.", sid)
                 break
+        else:
+            for what, other in taken:
+                if _area_overlap(box, other):
+                    report.error("offcuts", f"Offcut {n} on slab {sid!r} overlaps {what}.", sid)
+                    break
         for m, other in enumerate(off_boxes, start=1):
             if _area_overlap(box, other):
                 report.error("offcuts", f"Offcuts {m} and {n} on slab {sid!r} overlap.", sid)

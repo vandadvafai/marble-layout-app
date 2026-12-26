@@ -10,8 +10,10 @@ def test_defaults_match_the_factory_manager_update():
     r = CuttingRules()
     assert (r.blade_width_mm.value, r.blade_width_mm.status) == (3.5, "confirmed")
     assert (r.edge_trim_mm.value, r.edge_trim_mm.status) == (0.0, "confirmed")
+    # UPDATE 2: the run-out is a WARNING until it is confirmed at the machine.
     assert (r.run_out_mm.value, r.run_out_mm.kind, r.run_out_mm.status) == (
-        100.0, "never_break", "unconfirmed")
+        100.0, "prefer", "unconfirmed")
+    assert not r.run_out_is_hard
     assert r.pieces_can_be_moved_between_cuts.value is False
     assert r.pieces_can_be_moved_between_cuts.status == "unconfirmed"
     assert r.allow_rotation_90.value is True
@@ -85,3 +87,20 @@ def test_full_override_and_same_value_keeps_status():
 def test_bad_overrides_are_rejected(bad):
     with pytest.raises(ValueError):
         CuttingRules().with_overrides(bad)
+
+
+def test_run_out_can_be_switched_back_to_a_hard_rule():
+    hard = CuttingRules().with_overrides({"run_out_mm": {"value": 100, "kind": "never_break"}})
+    assert hard.run_out_is_hard
+    assert hard.run_out_mm.kind == "never_break"
+
+
+def test_update_3_and_4_settings():
+    r = CuttingRules()
+    assert (r.cutting_tolerance_mm.value, r.cutting_tolerance_mm.status) == (3.0, "unconfirmed")
+    assert (r.max_outside_usable_mm.value, r.max_outside_usable_mm.status) == (None, "unconfirmed")
+    assert (r.outside_usable_no_approval_mm.value, r.outside_usable_no_approval_mm.status) == (
+        10.0, "unconfirmed")
+    assert "max_outside_usable_mm" in r.not_checked()
+    for name in ("cutting_tolerance_mm", "max_outside_usable_mm", "outside_usable_no_approval_mm"):
+        assert name in r.unconfirmed()

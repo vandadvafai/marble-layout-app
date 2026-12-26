@@ -32,6 +32,7 @@ from placement_engine.cutting.plan_models import (
 from placement_engine.cutting.plan_types import Job, piece_key
 from placement_engine.cutting.rules import CuttingRules
 from placement_engine.cutting.suggest import (
+    PatternNotSupported,
     build_slab_plan,
     option_figures,
     suggest_cut_plans,
@@ -39,10 +40,18 @@ from placement_engine.cutting.suggest import (
 from placement_engine.cutting.units import job_from_request
 
 NOTES = [
+    "Every option is a suggestion: approved is always false. The engine "
+    "never approves a plan.",
     "Positions are the bottom-left corner of each piece, in mm from the "
     "slab's bottom-left corner; x runs along the slab length.",
-    "Pieces with an outline are nested by their bounding rectangle. The "
-    "outline is kept, but it was not checked for manufacturability.",
+    "Neighbouring pieces are separated by the blade only: no joint and no "
+    "extra gap.",
+    "A piece with an outline is kept to that outline and cut from the DXF, "
+    "unless cut_whole is true: then its full rectangle is sawn out and the "
+    "outline is shaped later. Outlines are not checked for manufacturability.",
+    "Blade run-out clashes are warnings (counted per slab) while the "
+    "run_out_mm rule is of kind 'prefer'; set its kind to 'never_break' to "
+    "make them errors.",
     "Cut start and end points are the centre line of the blade.",
 ]
 
@@ -66,21 +75,32 @@ def _rules(overrides: dict[str, Any]) -> CuttingRules:
         raise CutPlanInputError(f"cutting rules: {exc}") from exc
 
 
-def _job(slabs, pieces) -> Job:
+def _job(slabs, pieces, rules: CuttingRules, pattern: str) -> Job:
+    if pattern == "bookmatch":
+        raise CutPlanInputError(
+            "Pattern 'bookmatch' is not supported yet. Use 'random', 'fixed' "
+            "or 'vein_matched'."
+        )
     try:
-        return job_from_request(slabs, pieces)
+        return job_from_request(slabs, pieces, rules.trim, pattern)
     except ValueError as exc:
         raise CutPlanInputError(str(exc)) from exc
 
 
 def plan(request: CutPlanRequest) -> CutPlanResponse:
     rules = _rules(request.rules)
-    job = _job(request.slabs, request.pieces)
-    options = suggest_cut_plans(
-        job.slabs, job.pieces, rules, max_options=request.max_options,
-    )
+    job = _job(request.slabs, request.pieces, rules, request.pattern)
+    try:
+        options = suggest_cut_plans(
+            job.slabs, job.pieces, rules, max_options=request.max_options,
+            pattern=job.pattern,
+        )
+    except PatternNotSupported as exc:
+        raise CutPlanInputError(str(exc)) from exc
     return CutPlanResponse(
         engine_version=ENGINE_VERSION,
+        approved=False,
+        pattern=job.pattern,
         options=options,
         rules_used=rules,
         unconfirmed_rules=rules.unconfirmed(),
@@ -93,6 +113,8 @@ def plan(request: CutPlanRequest) -> CutPlanResponse:
 def _parse_plan(raw: dict[str, Any]) -> PlanOption:
     data = dict(raw)
     data.setdefault("objective", "least_waste")
+    # The engine never approves a plan, and never passes an approval on.
+    data["approved"] = False
     try:
         return PlanOption.model_validate(data)
     except ValidationError as exc:
@@ -137,9 +159,11 @@ def _recompute(
     if not derived:
         return option, False, issues
     used = {s.slab_id for s in slabs_out}
+    figures = option_figures(slabs_out, len(option.unplaced))
     return option.model_copy(update={
         "slabs": slabs_out,
-        "figures": option_figures(slabs_out, len(option.unplaced)),
+        "figures": figures,
+        "stays_inside_usable": figures.pieces_outside_usable == 0,
         "unused_slab_ids": [s.slab_id for s in job.slabs if s.slab_id not in used],
     }), True, issues
 
@@ -149,7 +173,9 @@ def _checked(
 ) -> tuple[PlanOption, bool]:
     option = _parse_plan(raw_plan)
     option, derived, issues = _recompute(job, rules, option, recompute)
-    report = checker.check_plan(job.slabs, job.pieces, rules, option)
+    report = checker.check_plan(
+        job.slabs, job.pieces, rules, option, pattern=job.pattern,
+    )
     if issues:
         report = report.model_copy(update={
             "passed": False, "errors": issues + report.errors,
@@ -159,10 +185,11 @@ def _checked(
 
 def check(request: CutPlanCheckRequest) -> CutPlanCheckResponse:
     rules = _rules(request.rules)
-    job = _job(request.slabs, request.pieces)
+    job = _job(request.slabs, request.pieces, rules, request.pattern)
     option, derived = _checked(job, rules, request.plan, request.recompute_cuts)
     return CutPlanCheckResponse(
         engine_version=ENGINE_VERSION,
+        approved=False,
         check=option.check,
         plan=option,
         cuts_were_derived=derived,
@@ -192,12 +219,14 @@ def export_zip(request: CutPlanDxfRequest) -> tuple[str, bytes, PlanOption]:
     (optionally) one PNG preview per slab. Refuses unless the plan passes
     the independent check."""
     rules = _rules(request.rules)
-    job = _job(request.slabs, request.pieces)
+    job = _job(request.slabs, request.pieces, rules, request.pattern)
     if request.plan is not None:
         option, _ = _checked(job, rules, request.plan, False)
     else:
         wanted = request.objective
-        options = suggest_cut_plans(job.slabs, job.pieces, rules, max_options=3)
+        options = suggest_cut_plans(
+            job.slabs, job.pieces, rules, max_options=3, pattern=job.pattern,
+        )
         option = next(
             (o for o in options if o.objective == wanted or wanted in o.also_best_for),
             options[0],

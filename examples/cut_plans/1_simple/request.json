@@ -8,7 +8,8 @@
       "thickness_cm": 2,
       "ownership": "company",
       "material": "marble",
-      "finish": "polished"
+      "finish": "polished",
+      "status": "ok_to_cut"
     }
   ],
   "pieces": [

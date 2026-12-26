@@ -71,7 +71,12 @@ def plan_slab_positions(
             code=f"{n}", instance=1, length_mm=w, width_mm=h,
             slab_id=slab_id, can_rotate=False,
         ))
-    slab = SlabSpec(slab_id=slab_id, length_mm=slab_width_mm, width_mm=slab_height_mm)
+    # The old upload flow has its own approval step: only approved slabs
+    # reach an export, so the slab counts as cleared here.
+    slab = SlabSpec(
+        slab_id=slab_id, length_mm=slab_width_mm, width_mm=slab_height_mm,
+        status="ok_to_cut",
+    )
     option = suggest_cut_plans(
         [slab], pieces, rules, max_options=1, piece_spacing_mm=spacing_mm,
     )[0]

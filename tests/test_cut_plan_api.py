@@ -16,12 +16,16 @@ client = TestClient(app)
 URL = "/api/v1/cut-plans"
 
 
+HARD_RUN_OUT = {"run_out_mm": {"value": 100, "kind": "never_break"}}
+
+
 def _request(**extra) -> dict:
     body = {
         "slabs": [{
             "slab_id": "os-slab-001", "serial": "MADE-UP-0001",
             "length_cm": 300, "width_cm": 200, "thickness_cm": 2,
             "ownership": "company", "material": "granite", "finish": "polished",
+            "status": "ok_to_cut",
             "defects": [
                 {"id": "d-1", "type": "crack", "action": "avoid",
                  "x": 0.8, "y": 0.1, "length_cm": 20, "width_cm": 15},
@@ -42,7 +46,7 @@ def test_plan_returns_checked_options_in_mm():
     r = client.post(URL, json=_request())
     assert r.status_code == 200, r.text
     data = r.json()
-    assert data["contract_version"] == "1"
+    assert data["contract_version"] == "2"
     assert 1 <= len(data["options"]) <= 3
     for option in data["options"]:
         assert option["check"]["passed"] is True
@@ -118,10 +122,16 @@ def test_check_works_out_cuts_for_a_hand_made_layout():
             {"code": " ST 02 ", "instance": 1, "x_mm": 1003.5, "y_mm": 603.5, "length_mm": 600, "width_mm": 600},
         ],
     }]}
-    data = client.post(f"{URL}/check", json={**body, "plan": plan}).json()
     # " ST 02 " is not lined up with its neighbours and sits closer than the
-    # run-out: the slab cannot be cut as laid out.
+    # run-out. By default that is a warning, counted on the slab ...
+    data = client.post(f"{URL}/check", json={**body, "plan": plan}).json()
     assert data["cuts_were_derived"] is True
+    assert data["check"]["passed"] is True, data["check"]["errors"]
+    assert "run_out_clear" in {w["rule"] for w in data["check"]["warnings"]}
+    assert data["plan"]["slabs"][0]["run_out_clashes"] >= 1
+    assert data["plan"]["figures"]["run_out_clashes"] >= 1
+    # ... and as a hard rule the slab cannot be cut as laid out.
+    data = client.post(f"{URL}/check", json={**body, "plan": plan, "rules": HARD_RUN_OUT}).json()
     assert data["check"]["passed"] is False
     assert "run_out_clear" in {e["rule"] for e in data["check"]["errors"]}
 
@@ -136,7 +146,7 @@ def test_check_works_out_cuts_for_a_hand_made_layout():
 def test_check_collision_rule_through_the_api():
     """Aligned pair passes; ends 20 mm apart with no run-out space fails;
     the same pair 100 mm apart passes."""
-    slabs = [{"slab_id": "os-slab-002", "length_cm": 300, "width_cm": 200}]
+    slabs = [{"slab_id": "os-slab-002", "length_cm": 300, "width_cm": 200, "status": "ok_to_cut"}]
     pieces = [{"code": "A", "length_cm": 100, "width_cm": 50},
               {"code": "B", "length_cm": 100, "width_cm": 52}]
 
@@ -148,17 +158,29 @@ def test_check_collision_rule_through_the_api():
              "width_mm": b_width_cm * 10},
         ]}]}
         return client.post(f"{URL}/check", json={
-            "slabs": slabs, "pieces": pcs, "plan": plan, "recompute_cuts": True}).json()
+            "slabs": slabs, "pieces": pcs, "plan": plan, "recompute_cuts": True,
+            "rules": rules or {}}).json()
 
+    rules = HARD_RUN_OUT
     assert run(1003.5, b_width_cm=50)["check"]["passed"] is True
     assert run(1003.5)["check"]["passed"] is False
     assert run(1100)["check"]["passed"] is True
+
+    # Default rules: the same clash is a warning with a count, not an error.
+    rules = None
+    soft = run(1003.5)
+    assert soft["check"]["passed"] is True
+    assert soft["plan"]["figures"]["run_out_clashes"] == 1
+    (warning,) = [w for w in soft["check"]["warnings"] if w["rule"] == "run_out_clear"]
+    assert warning["slab_id"] == "os-slab-002" and warning["pieces"] == ["B#1"]
+    assert run(1100)["plan"]["figures"]["run_out_clashes"] == 0
 
 
 def test_dxf_export_is_a_zip_with_one_drawing_per_slab_and_a_table():
     body = _request()
     body["slabs"].append({"slab_id": "os-slab-009", "serial": "MADE-UP-0001",
-                          "length_cm": 120, "width_cm": 70, "ownership": "customer"})
+                          "length_cm": 120, "width_cm": 70, "ownership": "customer",
+                          "status": "checked_ok"})
     body["pieces"].append({"code": "CU-1", "length_cm": 100, "width_cm": 50, "slab_id": "os-slab-009"})
     option = client.post(URL, json=body).json()["options"][0]
     r = client.post(f"{URL}/dxf", json={**body, "plan": option, "project_name": "Made Up Villa"})
@@ -179,7 +201,9 @@ def test_dxf_export_is_a_zip_with_one_drawing_per_slab_and_a_table():
     assert len([e for e in msp.query("LWPOLYLINE") if e.dxf.layer == "CUT_PIECES"]) == 4
 
     table = zf.read("cut_table.csv").decode("utf-8-sig").splitlines()
-    assert table[0] == "slab_id,serial,code,instance,length_mm,width_mm,x_mm,y_mm,rotation_deg,shape,flags"
+    assert table[0] == (
+        "slab_id,serial,code,instance,length_mm,width_mm,x_mm,y_mm,rotation_deg,shape,flags,"
+        "outside_usable_mm,needs_approval,vein_locked")
     assert len(table) == 1 + 5
     assert any(row.startswith("os-slab-009,MADE-UP-0001,CU-1,1,1000.0,500.0,") for row in table)
 
@@ -220,8 +244,9 @@ def test_endpoints_are_stateless_and_keep_no_files(tmp_path, monkeypatch):
 def test_two_requests_at_once_do_not_affect_each_other():
     body_a = _request()
     body_b = {
-        "slabs": [{"slab_id": "os-b-1", "length_cm": 280, "width_cm": 160, "ownership": "customer"},
-                  {"slab_id": "os-b-2", "length_cm": 320, "width_cm": 180}],
+        "slabs": [{"slab_id": "os-b-1", "length_cm": 280, "width_cm": 160, "ownership": "customer",
+                   "status": "ok_to_cut"},
+                  {"slab_id": "os-b-2", "length_cm": 320, "width_cm": 180, "status": "ok_to_cut"}],
         "pieces": [{"code": "B-1", "quantity": 6, "length_cm": 90, "width_cm": 40},
                    {"code": "B-2", "quantity": 2, "length_cm": 150, "width_cm": 70}],
         "rules": {"blade_width_mm": 3.25, "edge_trim_mm": 10},

@@ -1,0 +1,7 @@
+﻿slab_id,serial,code,instance,length_mm,width_mm,x_mm,y_mm,rotation_deg,shape,flags,outside_usable_mm,needs_approval,vein_locked
+os-slab-4001,DEMO-0004-01,FL-42,1,600.0,400.0,1303.5,0.0,0,rectangle,,0.0,,
+os-slab-4001,DEMO-0004-01,FL-42,2,600.0,400.0,1907.0,0.0,0,rectangle,,0.0,,
+os-slab-4001,DEMO-0004-01,V-01,1,1200.0,800.0,100.0,100.0,0,outline,needs_dxf inside_corner hand_finish vein_locked,0.0,,yes
+os-slab-4001,DEMO-0004-01,FL-42,3,600.0,400.0,1303.5,403.5,0,rectangle,,0.0,,
+os-slab-4001,DEMO-0004-01,FL-41,1,3040.0,450.0,-15.1,903.5,0,rectangle,outside_usable needs_approval,24.9,yes,
+os-slab-4001,DEMO-0004-01,V-02,1,1500.0,500.0,1400.0,1450.0,0,rectangle,vein_locked,0.0,,yes

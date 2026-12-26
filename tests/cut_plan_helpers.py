@@ -10,6 +10,9 @@ BLADE = 3.5
 
 
 def slab(slab_id="TEST-SLAB-A", length=3000.0, width=2000.0, **kw) -> SlabSpec:
+    # A slab with no status is never used, so test slabs are cleared
+    # unless a test says otherwise.
+    kw.setdefault("status", "ok_to_cut")
     return SlabSpec(slab_id=slab_id, length_mm=length, width_mm=width, **kw)
 
 
@@ -34,27 +37,51 @@ def vcut(order, band_lo, y1, y2, slab_width=2000.0, blade=BLADE, shared=False) -
                stops_inside_slab=not e2e, shared=shared)
 
 
-def hand_plan(spec: SlabSpec, placed, cuts, unplaced=()) -> PlanOption:
+def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
+              trim=0.0) -> PlanOption:
     """Build a plan by hand: ``placed`` is ``[(PieceSpec, x, y, rot)]``.
-    Figures are filled in honestly so only the geometry is under test."""
+    Figures are filled in honestly so only the geometry is under test:
+    ``clashes`` is the number of run-out clashes the test expects, and
+    ``outside`` maps a piece key to ``(mm past the usable area, needs
+    approval)`` for pieces the test puts outside on purpose."""
+    outside = dict(outside)
     pieces = []
     used = 0.0
     for p, x, y, rot in placed:
         length, width = (p.width_mm, p.length_mm) if rot == 90 else (p.length_mm, p.width_mm)
+        out_mm, needs = outside.get(p.key, (0.0, False))
+        outline = None
+        if p.outline is not None:
+            outline = [
+                (x + (p.width_mm - py if rot == 90 else px),
+                 y + (px if rot == 90 else py))
+                for px, py in p.outline
+            ]
         pieces.append(PlacedPiece(code=p.code, instance=p.instance, x_mm=x, y_mm=y,
-                                  length_mm=length, width_mm=width, rotation_deg=rot))
+                                  length_mm=length, width_mm=width, rotation_deg=rot,
+                                  outline_mm=outline, cut_whole=p.cut_whole,
+                                  vein_locked=p.vein_locked,
+                                  outside_usable_mm=out_mm, needs_approval=needs))
         used += p.length_mm * p.width_mm
     area = spec.length_mm * spec.width_mm
     shared = sum(1 for c in cuts if c.shared)
     stops = sum(1 for c in cuts if not c.edge_to_edge)
+    n_out = sum(1 for p in pieces if p.outside_usable_mm > 0)
+    n_app = sum(1 for p in pieces if p.needs_approval)
+    usable = (spec.length_mm - 2 * trim) * (spec.width_mm - 2 * trim)
     sp = SlabPlan(slab_id=spec.slab_id, length_mm=spec.length_mm, width_mm=spec.width_mm,
                   ownership=spec.ownership, material=spec.material,
                   pieces=pieces, cuts=list(cuts), used_area_m2=used / 1e6,
+                  usable_area_m2=usable / 1e6,
                   waste_pct=100 * (1 - used / area), shared_cuts=shared,
-                  cuts_stopping_inside=stops)
+                  cuts_stopping_inside=stops, run_out_clashes=clashes,
+                  pieces_outside_usable=n_out)
     return PlanOption(
         objective="least_waste", slabs=[sp], unplaced=list(unplaced),
+        stays_inside_usable=n_out == 0,
         figures=OptionFigures(pieces_placed=len(pieces), pieces_not_placed=len(unplaced),
                               slabs_used=1, cuts=len(cuts), shared_cuts=shared,
-                              cuts_stopping_inside=stops),
+                              cuts_stopping_inside=stops, run_out_clashes=clashes,
+                              pieces_outside_usable=n_out,
+                              pieces_needing_approval=n_app),
     )

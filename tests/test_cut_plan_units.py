@@ -48,13 +48,38 @@ def test_defect_at_bottom_is_clipped_not_dropped():
 
 @pytest.mark.parametrize("kwargs", [
     {"x": None, "y": 0.5, "length_cm": 10, "width_cm": 10},
-    {"x": 0.5, "y": 0.5, "length_cm": None, "width_cm": 10},
-    {"x": 0.5, "y": 0.5},
+    {"x": 0.5, "y": None},
+    {},
 ])
-def test_defect_without_position_or_size_is_a_warning_never_guessed(kwargs):
+def test_defect_without_position_is_a_warning_never_guessed(kwargs):
     spec, warning = defect_to_mm(DefectIn(id="mystery", **kwargs), 3000.0, 2000.0)
     assert spec is None
     assert "mystery" in warning and "not guessed" in warning
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"x": 0.25, "y": 0.25, "length_cm": None, "width_cm": 10},
+    {"x": 0.25, "y": 0.25},
+])
+def test_sticker_without_a_size_marks_a_point_and_asks_for_the_size(kwargs):
+    """UPDATE 4: a sticker marks a point. The size is never guessed."""
+    spec, warning = defect_to_mm(DefectIn(id="st-1", type="resin", **kwargs), 3000.0, 2000.0)
+    assert (spec.x, spec.y, spec.w, spec.h) == (750.0, 1500.0, 0.0, 0.0)   # y flipped
+    assert spec.size_known is False and spec.action == "show"
+    assert "NOT guessed" in warning and "Please measure it" in warning
+
+
+def test_blue_is_always_avoided_and_resin_is_allowed():
+    blue, warning = defect_to_mm(
+        DefectIn(id="b", type="blue", action="show", x=0.1, y=0.1, length_cm=10, width_cm=10),
+        3000.0, 2000.0)
+    assert blue.action == "avoid" and "ignored" in warning
+    resin, _ = defect_to_mm(
+        DefectIn(id="r", type="resin", x=0.1, y=0.1, length_cm=10, width_cm=10), 3000.0, 2000.0)
+    assert resin.action == "show"
+    other, _ = defect_to_mm(
+        DefectIn(id="o", type="crack", x=0.1, y=0.1, length_cm=10, width_cm=10), 3000.0, 2000.0)
+    assert other.action == "avoid"
 
 
 def test_outline_is_flipped_to_bottom_left():

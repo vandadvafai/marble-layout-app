@@ -29,11 +29,13 @@ LAYERS: dict[str, dict] = {
     "CUT_LINES":        {"color": 1},
     "DEFECTS":          {"color": 6},
     "OFFCUTS":          {"color": 3},
+    "STONE_OUTLINE":    {"color": 9},
 }
 
 TABLE_COLUMNS = (
     "slab_id", "serial", "code", "instance", "length_mm", "width_mm",
     "x_mm", "y_mm", "rotation_deg", "shape", "flags",
+    "outside_usable_mm", "needs_approval", "vein_locked",
 )
 
 
@@ -62,6 +64,11 @@ def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules) -> bytes:
         )
 
     rect(0.0, 0.0, length, width, "SLAB_BOUNDARY")
+    if slab.stone_outline_mm:
+        msp.add_lwpolyline(
+            [tuple(pt) for pt in slab.stone_outline_mm], close=True,
+            dxfattribs={"layer": "STONE_OUTLINE"},
+        )
     trim = rules.trim
     if length - 2 * trim > 0 and width - 2 * trim > 0:
         rect(trim, trim, length - 2 * trim, width - 2 * trim,
@@ -74,7 +81,11 @@ def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules) -> bytes:
         (0.0, width + th * 0.4), align=left)
     msp.add_text(
         f"slab {length:g} x {width:g} mm · {slab.material} · {slab.ownership} · "
-        f"waste {slab.waste_pct:g}% · blade {rules.blade:g} mm",
+        f"waste {slab.waste_pct:g}% · blade {rules.blade:g} mm"
+        + (f" · status {slab.status}" if slab.status else "")
+        + (f" · group {slab.slab_group}" if slab.slab_group else "")
+        + (f" · {slab.run_out_clashes} run-out clash(es)" if slab.run_out_clashes else "")
+        + " · SUGGESTION, not approved",
         height=th * 0.55, dxfattribs={"layer": "DIMENSIONS"},
     ).set_placement((0.0, width + th * 1.45), align=left)
 
@@ -88,9 +99,18 @@ def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules) -> bytes:
                 (o.x_mm + o.length_mm / 2, o.y_mm + o.width_mm / 2), align=middle)
 
     for d in slab.defects:
-        rect(d.x_mm, d.y_mm, d.length_mm, d.width_mm, "DEFECTS")
+        if d.size_known:
+            rect(d.x_mm, d.y_mm, d.length_mm, d.width_mm, "DEFECTS")
+        else:
+            # A sticker: a point whose damage size is not known.
+            arm = th * 0.6
+            msp.add_line((d.x_mm - arm, d.y_mm), (d.x_mm + arm, d.y_mm),
+                         dxfattribs={"layer": "DEFECTS"})
+            msp.add_line((d.x_mm, d.y_mm - arm), (d.x_mm, d.y_mm + arm),
+                         dxfattribs={"layer": "DEFECTS"})
         msp.add_text(
-            f"{d.action}: {d.type or d.id}", height=th * 0.35,
+            f"{d.action}: {d.type or d.id}"
+            + ("" if d.size_known else " (size unknown)"), height=th * 0.35,
             dxfattribs={"layer": "DEFECTS"},
         ).set_placement((d.x_mm, d.y_mm + d.width_mm + th * 0.1), align=left)
 
@@ -154,6 +174,9 @@ def cut_table_rows(plan: PlanOption) -> list[dict]:
                 "rotation_deg": p.rotation_deg,
                 "shape": "outline" if p.outline_mm else "rectangle",
                 "flags": " ".join(p.flags),
+                "outside_usable_mm": p.outside_usable_mm,
+                "needs_approval": "yes" if p.needs_approval else "",
+                "vein_locked": "yes" if p.vein_locked else "",
             })
     return rows
 
@@ -196,9 +219,21 @@ def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> by
     fig, ax = plt.subplots(figsize=(fig_w, fig_h))
     ax.set_aspect("equal")
 
+    xs, ys = [0.0, length], [0.0, width]
+    if slab.stone_outline_mm:
+        ax.add_patch(mpatches.Polygon(
+            [tuple(pt) for pt in slab.stone_outline_mm], closed=True,
+            facecolor="#efece2", edgecolor="#6b5d3a", linewidth=1.2, zorder=0,
+        ))
+        xs += [pt[0] for pt in slab.stone_outline_mm]
+        ys += [pt[1] for pt in slab.stone_outline_mm]
+    for p in slab.pieces:
+        xs += [p.x_mm, p.x_mm + p.length_mm]
+        ys += [p.y_mm, p.y_mm + p.width_mm]
     ax.add_patch(mpatches.Rectangle(
         (0, 0), length, width, facecolor="#fbfbf8", edgecolor="#202020",
         linewidth=1.6, zorder=1,
+        linestyle="--" if slab.stone_outline_mm else "-",
     ))
     for o in slab.offcuts:
         ax.add_patch(mpatches.Rectangle(
@@ -227,7 +262,8 @@ def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> by
         else:
             ax.add_patch(mpatches.Rectangle(
                 (p.x_mm, p.y_mm), p.length_mm, p.width_mm,
-                facecolor="#bcd0ee", edgecolor="#1f3f77", linewidth=1.1, zorder=4,
+                facecolor="#f3c9a5" if p.needs_approval else "#bcd0ee",
+                edgecolor="#1f3f77", linewidth=1.1, zorder=4,
             ))
         small = min(p.length_mm, p.width_mm)
         label = f"{p.code} #{p.instance}\n{p.length_mm:g} x {p.width_mm:g}"
@@ -243,6 +279,14 @@ def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> by
         )
     for d in slab.defects:
         avoid = d.action == "avoid"
+        if not d.size_known:
+            ax.plot([d.x_mm], [d.y_mm], marker="x", markersize=7,
+                    color="#9c1f16" if avoid else "#9a5a00", zorder=6)
+            ax.text(d.x_mm, d.y_mm + 0.012 * width,
+                    f"{d.action}: {d.type or d.id} (size unknown)", ha="center",
+                    va="bottom", fontsize=6,
+                    color="#7a1810" if avoid else "#7a4800", zorder=6)
+            continue
         ax.add_patch(mpatches.Rectangle(
             (d.x_mm, d.y_mm), d.length_mm, d.width_mm,
             facecolor="#e2574c" if avoid else "#f0a23a", alpha=0.45,
@@ -265,8 +309,8 @@ def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> by
                 ha="left", va="bottom", zorder=8)
 
     pad = 0.03 * max(length, width)
-    ax.set_xlim(-pad, length + pad)
-    ax.set_ylim(-pad, width + pad)
+    ax.set_xlim(min(xs) - pad, max(xs) + pad)
+    ax.set_ylim(min(ys) - pad, max(ys) + pad)
     ax.tick_params(labelsize=6)
     ax.set_xlabel("mm along the slab length", fontsize=7)
     title = f"Slab {slab.slab_id}"
@@ -277,7 +321,12 @@ def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> by
         f"{len(slab.pieces)} pieces   waste {slab.waste_pct:g}%   "
         f"{len(slab.cuts)} cuts ({slab.shared_cuts} shared, "
         f"{slab.cuts_stopping_inside} stop inside the slab; dashed)   "
-        f"blade {rules.blade:g} mm"
+        f"blade {rules.blade:g} mm\n"
+        f"run-out clashes {slab.run_out_clashes}   "
+        f"pieces outside the usable area {slab.pieces_outside_usable}"
+        + (f"   status {slab.status}" if slab.status else "")
+        + (f"   group {slab.slab_group}" if slab.slab_group else "")
+        + "   SUGGESTION - not approved"
     )
     ax.set_title(title, fontsize=9)
     buf = io.BytesIO()
