@@ -727,18 +727,47 @@ def test_resolve_inventory_source_reports_empty_on_fresh_install(
 # ---------------------------------------------------------------------------
 
 
+# Made-up upload fixtures, built in memory. These tests used to read
+# ``data/raw_test/export.xlsx`` and ``data/raw_test/images/*.jpg``, which
+# are git-ignored (real factory data) and therefore missing on a fresh
+# clone. Serials and sizes below are invented.
+_MADE_UP_SLABS: list[tuple[str, int, int]] = [
+    ("TEST-0001-01", 161, 224),
+    ("TEST-0001-02", 159, 220),
+    ("TEST-0001-03", 155, 204),
+]
+
+
 def _read_test_export() -> tuple[bytes, str]:
-    """Read the project's test Excel export — same one used by the
-    real-inventory ingest. Returns (bytes, filename)."""
-    from placement_engine.api.routes import PROJECT_ROOT
-    p = PROJECT_ROOT / "data" / "raw_test" / "export.xlsx"
-    return p.read_bytes(), p.name
+    """A small made-up Excel export. Returns (bytes, filename)."""
+    import io
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Serial", "Width (cm)", "Height (cm)"])
+    for serial, width_cm, height_cm in _MADE_UP_SLABS:
+        ws.append([serial, width_cm, height_cm])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue(), "export.xlsx"
 
 
 def _read_test_images() -> list[tuple[str, bytes]]:
-    from placement_engine.api.routes import PROJECT_ROOT
-    d = PROJECT_ROOT / "data" / "raw_test" / "images"
-    return [(p.name, p.read_bytes()) for p in sorted(d.glob("*.jpg"))]
+    """One synthetic slab photo per made-up serial: a stone-coloured
+    slab on a dark background with a bright green boundary drawn on
+    it, at the slab's own aspect ratio."""
+    import cv2
+    import numpy as np
+    out: list[tuple[str, bytes]] = []
+    for n, (serial, width_cm, height_cm) in enumerate(_MADE_UP_SLABS):
+        w, h = width_cm * 3, height_cm * 3
+        img = np.full((h + 120, w + 120, 3), 40, dtype=np.uint8)
+        img[60:60 + h, 60:60 + w] = (190 + 10 * n, 200, 205)
+        cv2.rectangle(img, (70, 70), (50 + w, 50 + h), (0, 255, 0), 6)
+        ok, encoded = cv2.imencode(".jpg", img)
+        assert ok
+        out.append((f"{serial}.jpg", encoded.tobytes()))
+    return out
 
 
 def _ensure_no_upload():
@@ -823,6 +852,12 @@ def test_delete_current_inventory_returns_to_fallback():
     _ensure_no_upload()
     excel_bytes, excel_name = _read_test_export()
     files = [("excel", (excel_name, excel_bytes, "application/octet-stream"))]
+    # Photos are needed: since 194ee61 an upload only counts as the
+    # layout inventory once at least one slab is approved, and a slab
+    # with no photo never is. (This test uploaded the Excel alone and
+    # was already failing on main for that reason.)
+    for fname, data in _read_test_images():
+        files.append(("images", (fname, data, "image/jpeg")))
     client.post("/api/inventory/upload", files=files)
 
     info_uploaded = client.get("/api/inventory/info").json()

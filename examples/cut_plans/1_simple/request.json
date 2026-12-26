@@ -1,0 +1,28 @@
+{
+  "slabs": [
+    {
+      "slab_id": "os-slab-1001",
+      "serial": "DEMO-0001-01",
+      "length_cm": 300,
+      "width_cm": 200,
+      "thickness_cm": 2,
+      "ownership": "company",
+      "material": "marble",
+      "finish": "polished"
+    }
+  ],
+  "pieces": [
+    {
+      "code": "ST-01",
+      "quantity": 4,
+      "length_cm": 100,
+      "width_cm": 50
+    },
+    {
+      "code": "RS-02",
+      "quantity": 2,
+      "length_cm": 120,
+      "width_cm": 30
+    }
+  ]
+}

@@ -188,12 +188,19 @@ def test_multi_piece_slab_uses_exact_inter_piece_spacing():
     ]
     assert len(cuts) == 2
 
-    def y_range(pts):
+    def box(pts):
+        xs = [p[0] for p in pts]
         ys = [p[1] for p in pts]
-        return min(ys), max(ys)
+        return min(xs), min(ys), max(xs), max(ys)
 
-    ranges = sorted((y_range(c) for c in cuts), key=lambda r: r[0])
-    gap = ranges[1][0] - ranges[0][1]
+    # CHANGED with the cut-plan work: this test used to measure the gap
+    # along y only, because the old writer always stacked pieces in one
+    # column (the stacking bug). Pieces are now placed by the checked cut
+    # plan and may sit side by side, so the gap is measured along
+    # whichever axis separates them. The rule under test is unchanged:
+    # exactly INTER_PIECE_SPACING_MM between neighbours.
+    a, b = (box(c) for c in cuts)
+    gap = max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
     # Exactly the factory's 5 mm spacing — NOT kerf(3)*2 + trim(0) = 6,
     # and not the historic kerf*2 + edge_trim(5) = 11 formula either.
     assert gap == pytest.approx(INTER_PIECE_SPACING_MM, abs=0.1)

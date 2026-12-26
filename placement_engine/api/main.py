@@ -13,6 +13,7 @@ import logging
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from placement_engine.api.cut_plans import router as cut_plans_router
 from placement_engine.api.routes import router
 from placement_engine.config import ENGINE_VERSION
 
@@ -52,3 +53,5 @@ def health() -> dict:
 
 
 app.include_router(router)
+# Stateless cut-plan engine (contract v1) used by AVANDAD OS.
+app.include_router(cut_plans_router)

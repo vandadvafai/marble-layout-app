@@ -22,3 +22,11 @@ openpyxl>=3.1
 # usable-area rectangle in slab photos and crops it. opencv-python is
 # the headless-friendly binary distribution.
 opencv-python>=4.8
+# HTTP API (placement_engine/api/) — the designer editor backend and
+# the stateless cut-plan endpoints used by AVANDAD OS.
+fastapi>=0.110
+uvicorn>=0.27
+# FastAPI needs this for the multipart inventory upload endpoint.
+python-multipart>=0.0.9
+# Used by fastapi.testclient.TestClient in the API tests.
+httpx>=0.27

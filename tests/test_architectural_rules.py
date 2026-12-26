@@ -379,16 +379,47 @@ def test_r8_lists_absorbed_holder_pieces():
 # ---------------------------------------------------------------------------
 
 
-def test_l_shape_demo_evaluates_without_error():
+def _demo_layout_and_cut_list(demo: str, tmp_path: Path) -> tuple[dict, dict]:
+    """Build the demo's layout + cut list on the fly from the DXF that
+    IS in the repo, using made-up slab sizes. (These tests used to read
+    ``outputs/layouts/...`` and ``outputs/cut_lists/...``, which are
+    git-ignored and therefore missing on a fresh clone.)"""
+    from placement_engine.cut_list import build_cut_list, write_cut_list_json
+    from placement_engine.layout import (
+        generate_tile_layout_from_inventory,
+        write_layout_json,
+    )
+    from placement_engine.target_area import load_target_geometry_from_dxf
+
+    @dataclass
+    class _MadeUpSlab:
+        width_mm: float
+        height_mm: float
+
+    slabs = [
+        _MadeUpSlab(1590, 1590), _MadeUpSlab(1590, 1980), _MadeUpSlab(1550, 2040),
+        _MadeUpSlab(1590, 2200), _MadeUpSlab(1570, 2320),
+        _MadeUpSlab(1600, 2500), _MadeUpSlab(1610, 2620),
+    ]
+    geometry = load_target_geometry_from_dxf(
+        REPO_ROOT / f"examples/cad_inputs/demo/{demo}.dxf",
+    )
+    layout = generate_tile_layout_from_inventory(geometry, slabs)
+    layout_path = write_layout_json(layout, tmp_path / "layout.json")
+    cut_list_path = write_cut_list_json(
+        build_cut_list(layout_path), tmp_path / "cut_list.json",
+    )
+    return (
+        json.loads(layout_path.read_text(encoding="utf-8")),
+        json.loads(cut_list_path.read_text(encoding="utf-8")),
+    )
+
+
+def test_l_shape_demo_evaluates_without_error(tmp_path: Path):
     plan = load_architectural_plan(
         REPO_ROOT / "examples/architectural/demo_l_shape_floor.json",
     )
-    layout = json.loads(
-        (REPO_ROOT / "outputs/layouts/demo_l_shape_floor/layout.json").read_text()
-    )
-    cl = json.loads(
-        (REPO_ROOT / "outputs/cut_lists/demo_l_shape_floor/cut_list.json").read_text()
-    )
+    layout, cl = _demo_layout_and_cut_list("demo_l_shape_floor", tmp_path)
     report = evaluate_layout(layout, cl, plan)
     # R1 must pass on a post-absorption layout (no piece below 100 mm).
     assert _find_rule(report, RULE_MIN_PIECE_SIZE).status == STATUS_PASS
@@ -396,15 +427,12 @@ def test_l_shape_demo_evaluates_without_error():
     assert 0 <= report.design_score <= 200
 
 
-def test_apartment_demo_with_columns_finds_some_seams():
+def test_apartment_demo_with_columns_finds_some_seams(tmp_path: Path):
     plan = load_architectural_plan(
         REPO_ROOT / "examples/architectural/demo_irregular_apartment_floor.json",
     )
-    layout = json.loads(
-        (REPO_ROOT / "outputs/layouts/demo_irregular_apartment_floor/layout.json").read_text()
-    )
-    cl = json.loads(
-        (REPO_ROOT / "outputs/cut_lists/demo_irregular_apartment_floor/cut_list.json").read_text()
+    layout, cl = _demo_layout_and_cut_list(
+        "demo_irregular_apartment_floor", tmp_path,
     )
     report = evaluate_layout(layout, cl, plan)
     # Apartment has 3 columns; rule R5 must be in a "near-column-aware"

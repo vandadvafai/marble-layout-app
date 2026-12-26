@@ -33,9 +33,17 @@ Public API:
     write_cutting_plan_json(plan, path)
     write_cutting_plan_summary_json(plan, path)
     render_cutting_plan_preview(plan, out_path)
+
+Cut-plan suggestions (contract v1, used by AVANDAD OS) live beside the
+V1 planner: ``build_cut_plan_options`` here, with the rules in
+``cutting.rules``, the independent checker in ``cutting.checker`` and
+the HTTP surface in ``placement_engine.api.cut_plans``.
 """
 
-from placement_engine.cutting.planner import build_cutting_plan
+from placement_engine.cutting.planner import (
+    build_cut_plan_options,
+    build_cutting_plan,
+)
 from placement_engine.cutting.renderer import render_cutting_plan_preview
 from placement_engine.cutting.schema import (
     CUTTING_ASSIGNED,
@@ -63,6 +71,7 @@ __all__ = [
     "CuttingSummary",
     "Offcut",
     "UnassignedPiece",
+    "build_cut_plan_options",
     "build_cutting_plan",
     "render_cutting_plan_preview",
     "write_cutting_plan_json",

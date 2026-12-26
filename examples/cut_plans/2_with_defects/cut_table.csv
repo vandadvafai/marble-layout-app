@@ -1,0 +1,6 @@
+﻿slab_id,serial,code,instance,length_mm,width_mm,x_mm,y_mm,rotation_deg,shape,flags
+os-slab-2001,DEMO-0002-07,CT-10,1,1500.0,600.0,1300.0,0.0,0,rectangle,
+os-slab-2001,DEMO-0002-07,L-12,1,1200.0,800.0,0.0,540.0,0,outline,inside_corner hand_finish
+os-slab-2001,DEMO-0002-07,CT-10,2,1500.0,600.0,1300.0,603.5,0,rectangle,
+os-slab-2001,DEMO-0002-07,BS-11,1,1500.0,80.0,1300.0,1207.0,0,rectangle,
+os-slab-2001,DEMO-0002-07,BS-11,2,1500.0,80.0,1300.0,1290.5,0,rectangle,

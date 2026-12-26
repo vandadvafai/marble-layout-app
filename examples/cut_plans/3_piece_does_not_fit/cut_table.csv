@@ -1,0 +1,5 @@
+﻿slab_id,serial,code,instance,length_mm,width_mm,x_mm,y_mm,rotation_deg,shape,flags
+os-slab-3001,DEMO-0003-02,FL-20,1,1200.0,600.0,0.0,0.0,0,rectangle,
+os-slab-3001,DEMO-0003-02,FL-20,2,1200.0,600.0,1203.5,0.0,0,rectangle,
+os-slab-3001,DEMO-0003-02,FL-20,3,1200.0,600.0,0.0,603.5,0,rectangle,
+os-slab-3002,,FL-23,1,1400.0,800.0,0.0,0.0,0,rectangle,

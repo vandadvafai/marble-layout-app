@@ -1,0 +1,49 @@
+{
+  "slabs": [
+    {
+      "slab_id": "os-slab-3001",
+      "serial": "DEMO-0003-02",
+      "length_cm": 280,
+      "width_cm": 160,
+      "ownership": "company",
+      "material": "quartzite"
+    },
+    {
+      "slab_id": "os-slab-3002",
+      "serial": "",
+      "length_cm": 150,
+      "width_cm": 90,
+      "ownership": "company",
+      "material": "quartzite"
+    }
+  ],
+  "pieces": [
+    {
+      "code": "FL-20",
+      "quantity": 3,
+      "length_cm": 120,
+      "width_cm": 60
+    },
+    {
+      "code": "FL-21",
+      "quantity": 1,
+      "length_cm": 200,
+      "width_cm": 100,
+      "slab_id": "os-slab-3002"
+    },
+    {
+      "code": "FL-22",
+      "quantity": 1,
+      "length_cm": 350,
+      "width_cm": 60
+    },
+    {
+      "code": "FL-23",
+      "quantity": 1,
+      "length_cm": 140,
+      "width_cm": 80,
+      "slab_id": "os-slab-3002",
+      "can_rotate": false
+    }
+  ]
+}

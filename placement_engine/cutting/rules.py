@@ -1,0 +1,267 @@
+"""Cutting rules — every factory number the cut-plan engine uses lives here.
+
+Nothing in the cut-plan planner, checker or exporters hard-codes a rule
+number. They all read a validated :class:`CuttingRules` instance.
+
+Each rule carries four things:
+
+* ``value``  — the number / switch itself (``None`` means "not checked").
+* ``unit``   — what the value is measured in.
+* ``kind``   — ``"never_break"`` (a plan that breaks it is rejected) or
+               ``"prefer"`` (breaking it only produces a warning).
+* ``status`` — ``"confirmed"`` (signed off by the factory) or
+               ``"unconfirmed"`` (a working assumption).
+
+A request can override any value; the result always echoes the exact
+rules that were used and lists the unconfirmed ones.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+RuleKind = Literal["never_break", "prefer"]
+RuleStatus = Literal["confirmed", "unconfirmed"]
+
+CUTTING_RULES_VERSION = "2"
+
+MATERIALS = ("marble", "granite", "quartzite", "other")
+
+
+class _Rule(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    unit: str
+    kind: RuleKind
+    status: RuleStatus
+    note: str = ""
+
+
+class LengthRule(_Rule):
+    """A required length (mm). Never ``None``."""
+
+    value: float = Field(ge=0.0)
+    unit: str = "mm"
+
+
+class OptionalLengthRule(_Rule):
+    """A length (mm) that may be switched off with ``None`` = not checked."""
+
+    value: Optional[float] = Field(default=None, ge=0.0)
+    unit: str = "mm"
+
+
+class SwitchRule(_Rule):
+    value: bool
+    unit: str = "yes/no"
+
+
+class SizeRule(_Rule):
+    """A two-sided minimum size: ``[long side, short side]`` in mm."""
+
+    value: tuple[float, float]
+    unit: str = "mm x mm"
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "SizeRule":
+        a, b = self.value
+        if a < 0 or b < 0:
+            raise ValueError("size values must not be negative")
+        if a < b:
+            self.value = (b, a)
+        return self
+
+
+class MaterialLengthRule(_Rule):
+    """One optional length per material. ``None`` = not set for that material."""
+
+    value: dict[str, Optional[float]]
+    unit: str = "mm"
+
+    @model_validator(mode="after")
+    def _known_materials(self) -> "MaterialLengthRule":
+        for name, v in self.value.items():
+            if name not in MATERIALS:
+                raise ValueError(
+                    f"unknown material {name!r}; expected one of {MATERIALS}"
+                )
+            if v is not None and v < 0:
+                raise ValueError("material minimum must not be negative")
+        for name in MATERIALS:
+            self.value.setdefault(name, None)
+        return self
+
+
+class CuttingRules(BaseModel):
+    """The full, validated rule set used for one cut-plan request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    edge_trim_mm: LengthRule = LengthRule(
+        value=0.0, kind="never_break", status="confirmed",
+        note="Slab sizes sent by the OS are already the usable size.",
+    )
+    blade_width_mm: LengthRule = LengthRule(
+        value=3.5, kind="never_break", status="confirmed",
+        note=(
+            "Pieces that share one straight cut line are separated by the "
+            "blade only. Factory range 3.25-3.5 mm. No gap at the slab edge."
+        ),
+    )
+    run_out_mm: LengthRule = LengthRule(
+        value=100.0, kind="never_break", status="unconfirmed",
+        note=(
+            "The blade runs this far past the end of a cut. That strip, one "
+            "blade wide, must not touch any piece. It may cross waste, a cut "
+            "line or the slab edge."
+        ),
+    )
+    pieces_can_be_moved_between_cuts: SwitchRule = SwitchRule(
+        value=False, kind="never_break", status="unconfirmed",
+        note="Pieces stay where they are until the whole slab is finished.",
+    )
+    allow_rotation_90: SwitchRule = SwitchRule(
+        value=True, kind="never_break", status="unconfirmed",
+        note="A piece can switch this off for itself with can_rotate: false.",
+    )
+    min_piece_side_mm: OptionalLengthRule = OptionalLengthRule(
+        value=None, kind="never_break", status="unconfirmed",
+    )
+    max_cut_length_mm: OptionalLengthRule = OptionalLengthRule(
+        value=None, kind="never_break", status="unconfirmed",
+    )
+    inside_corner_stop_mm: LengthRule = LengthRule(
+        value=70.0, kind="prefer", status="unconfirmed",
+        note=(
+            "The saw stops this far before a 90-degree inside corner; the "
+            "rest is cut by hand."
+        ),
+    )
+    min_piece_width_by_material_mm: MaterialLengthRule = MaterialLengthRule(
+        value={"marble": None, "granite": 40.0, "quartzite": 70.0, "other": None},
+        kind="prefer", status="unconfirmed",
+        note="Narrower pieces get a warning. None = not set for that material.",
+    )
+    long_piece_length_mm: OptionalLengthRule = OptionalLengthRule(
+        value=1000.0, kind="prefer", status="unconfirmed",
+        note="Placeholder. Pieces longer than this get the narrow-piece check.",
+    )
+    long_piece_margin_mm: OptionalLengthRule = OptionalLengthRule(
+        value=50.0, kind="prefer", status="unconfirmed",
+        note=(
+            "Placeholder. A long piece within this distance of its minimum "
+            "width gets a warning, because long narrow pieces break."
+        ),
+    )
+    company_offcut_min_mm: SizeRule = SizeRule(
+        value=(1200.0, 600.0), kind="never_break", status="confirmed",
+        note="Company stone is kept as stock only if BOTH sides are strictly over.",
+    )
+    customer_offcut_min_mm: LengthRule = LengthRule(
+        value=200.0, kind="never_break", status="confirmed",
+        note="Customer stone is returned only if the SHORT side is strictly over.",
+    )
+    min_offcut_listed_mm: LengthRule = LengthRule(
+        value=50.0, kind="prefer", status="unconfirmed",
+        note=(
+            "Leftover strips with a short side below this are counted as "
+            "waste but not listed one by one."
+        ),
+    )
+
+    # -- convenience accessors (plain values) ------------------------------
+
+    @property
+    def trim(self) -> float:
+        return float(self.edge_trim_mm.value)
+
+    @property
+    def blade(self) -> float:
+        return float(self.blade_width_mm.value)
+
+    @property
+    def run_out(self) -> float:
+        return float(self.run_out_mm.value)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "CuttingRules":
+        if self.blade_width_mm.value <= 0:
+            raise ValueError("blade_width_mm must be greater than 0")
+        return self
+
+    # -- reporting ----------------------------------------------------------
+
+    def unconfirmed(self) -> list[str]:
+        """Names of the rules that are still working assumptions."""
+        return [
+            name for name in type(self).model_fields
+            if getattr(self, name).status == "unconfirmed"
+        ]
+
+    def not_checked(self) -> list[str]:
+        """Names of the rules whose value is ``None`` — i.e. not checked."""
+        out: list[str] = []
+        for name in type(self).model_fields:
+            rule = getattr(self, name)
+            if rule.value is None:
+                out.append(name)
+            elif isinstance(rule, MaterialLengthRule):
+                out.extend(
+                    f"{name}.{material}"
+                    for material in MATERIALS
+                    if rule.value.get(material) is None
+                )
+        return out
+
+    # -- overrides ----------------------------------------------------------
+
+    def with_overrides(self, overrides: dict[str, Any] | None) -> "CuttingRules":
+        """Return a new rule set with ``overrides`` applied.
+
+        Each override is either a bare value (``{"blade_width_mm": 3.25}``)
+        or a partial rule (``{"run_out_mm": {"value": 120, "status":
+        "confirmed"}}``). A bare value that differs from the current one is
+        marked ``unconfirmed`` because nobody signed off on the new number.
+        Unknown rule names are rejected.
+        """
+        if not overrides:
+            return self
+        data = self.model_dump()
+        for name, raw in overrides.items():
+            if name not in data:
+                raise ValueError(
+                    f"unknown cutting rule {name!r}; known rules: "
+                    f"{sorted(data)}"
+                )
+            current = data[name]
+            if isinstance(raw, dict) and "value" in raw:
+                extra = set(raw) - {"value", "unit", "kind", "status", "note"}
+                if extra:
+                    raise ValueError(
+                        f"rule {name!r}: unknown field(s) {sorted(extra)}"
+                    )
+                merged = {**current, **raw}
+                if "status" not in raw and _differs(raw["value"], current["value"]):
+                    merged["status"] = "unconfirmed"
+            else:
+                merged = {**current, "value": raw}
+                if _differs(raw, current["value"]):
+                    merged["status"] = "unconfirmed"
+            if isinstance(merged["value"], dict) and isinstance(current["value"], dict):
+                merged["value"] = {**current["value"], **merged["value"]}
+            data[name] = merged
+        return CuttingRules.model_validate(data)
+
+
+def _differs(a: Any, b: Any) -> bool:
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return [float(v) for v in a] != [float(v) for v in b]
+    if isinstance(a, dict) and isinstance(b, dict):
+        return any(b.get(k) != v for k, v in a.items())
+    return a != b
+
+
+def default_rules() -> CuttingRules:
+    return CuttingRules()

@@ -1,0 +1,1169 @@
+{
+  "contract_version": "1",
+  "engine_version": "0.1.38",
+  "units": "mm, origin bottom-left of the slab, x along the slab length",
+  "options": [
+    {
+      "objective": "least_waste",
+      "also_best_for": [
+        "fewest_cuts"
+      ],
+      "figures": {
+        "pieces_placed": 5,
+        "pieces_not_placed": 0,
+        "slabs_used": 1,
+        "used_area_m2": 2.72,
+        "slab_area_m2": 5.76,
+        "waste_pct": 52.78,
+        "scrap_area_m2": 0.6013,
+        "largest_offcut_m2": 0.6438,
+        "cuts": 9,
+        "shared_cuts": 5,
+        "cuts_stopping_inside": 5,
+        "total_cut_length_m": 16.7
+      },
+      "slabs": [
+        {
+          "slab_id": "os-slab-2001",
+          "serial": "DEMO-0002-07",
+          "length_mm": 3200.0,
+          "width_mm": 1800.0,
+          "ownership": "customer",
+          "material": "granite",
+          "pieces": [
+            {
+              "code": "CT-10",
+              "instance": 1,
+              "x_mm": 1300.0,
+              "y_mm": 0.0,
+              "length_mm": 1500.0,
+              "width_mm": 600.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "CT-10",
+              "instance": 2,
+              "x_mm": 1300.0,
+              "y_mm": 603.5,
+              "length_mm": 1500.0,
+              "width_mm": 600.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "BS-11",
+              "instance": 1,
+              "x_mm": 1300.0,
+              "y_mm": 1207.0,
+              "length_mm": 1500.0,
+              "width_mm": 80.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "flags": [],
+              "warnings": [
+                "Long narrow piece (1500 x 80 mm, minimum width for granite is 40 mm): may break. (Placeholder rule.)"
+              ]
+            },
+            {
+              "code": "BS-11",
+              "instance": 2,
+              "x_mm": 1300.0,
+              "y_mm": 1290.5,
+              "length_mm": 1500.0,
+              "width_mm": 80.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "flags": [],
+              "warnings": [
+                "Long narrow piece (1500 x 80 mm, minimum width for granite is 40 mm): may break. (Placeholder rule.)"
+              ]
+            },
+            {
+              "code": "L-12",
+              "instance": 1,
+              "x_mm": 0.0,
+              "y_mm": 540.0,
+              "length_mm": 1200.0,
+              "width_mm": 800.0,
+              "rotation_deg": 0,
+              "outline_mm": [
+                [
+                  0.0,
+                  1340.0
+                ],
+                [
+                  1200.0,
+                  1340.0
+                ],
+                [
+                  1200.0,
+                  940.0
+                ],
+                [
+                  500.0,
+                  940.0
+                ],
+                [
+                  500.0,
+                  540.0
+                ],
+                [
+                  0.0,
+                  540.0
+                ]
+              ],
+              "flags": [
+                "inside_corner",
+                "hand_finish"
+              ],
+              "warnings": [
+                "1 inside corner(s) at 90 degrees: the saw stops 70 mm before the corner and the rest is cut by hand.",
+                "Nested by its bounding rectangle. The real outline is kept, but it was NOT checked for manufacturability."
+              ]
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                1372.25
+              ],
+              "end_mm": [
+                3200.0,
+                1372.25
+              ],
+              "length_mm": 3200.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "BS-11#2"
+              ]
+            },
+            {
+              "order": 2,
+              "orientation": "vertical",
+              "start_mm": [
+                1201.75,
+                0.0
+              ],
+              "end_mm": [
+                1201.75,
+                1800.0
+              ],
+              "length_mm": 1800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "L-12#1"
+              ]
+            },
+            {
+              "order": 3,
+              "orientation": "vertical",
+              "start_mm": [
+                1298.25,
+                0.0
+              ],
+              "end_mm": [
+                1298.25,
+                1800.0
+              ],
+              "length_mm": 1800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "CT-10#1",
+                "CT-10#2",
+                "BS-11#1",
+                "BS-11#2"
+              ]
+            },
+            {
+              "order": 4,
+              "orientation": "vertical",
+              "start_mm": [
+                2801.75,
+                0.0
+              ],
+              "end_mm": [
+                2801.75,
+                1800.0
+              ],
+              "length_mm": 1800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "CT-10#1",
+                "CT-10#2",
+                "BS-11#1",
+                "BS-11#2"
+              ]
+            },
+            {
+              "order": 5,
+              "orientation": "horizontal",
+              "start_mm": [
+                1300.0,
+                601.75
+              ],
+              "end_mm": [
+                3200.0,
+                601.75
+              ],
+              "length_mm": 1900.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "CT-10#1",
+                "CT-10#2"
+              ]
+            },
+            {
+              "order": 6,
+              "orientation": "horizontal",
+              "start_mm": [
+                1300.0,
+                1205.25
+              ],
+              "end_mm": [
+                3200.0,
+                1205.25
+              ],
+              "length_mm": 1900.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "CT-10#2",
+                "BS-11#1"
+              ]
+            },
+            {
+              "order": 7,
+              "orientation": "horizontal",
+              "start_mm": [
+                1300.0,
+                1288.75
+              ],
+              "end_mm": [
+                3200.0,
+                1288.75
+              ],
+              "length_mm": 1900.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "BS-11#1",
+                "BS-11#2"
+              ]
+            },
+            {
+              "order": 8,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                538.25
+              ],
+              "end_mm": [
+                1200.0,
+                538.25
+              ],
+              "length_mm": 1200.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "L-12#1"
+              ]
+            },
+            {
+              "order": 9,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                1341.75
+              ],
+              "end_mm": [
+                1200.0,
+                1341.75
+              ],
+              "length_mm": 1200.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "L-12#1"
+              ]
+            }
+          ],
+          "offcuts": [
+            {
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 1200.0,
+              "width_mm": 536.5,
+              "area_m2": 0.6438,
+              "classification": "return_to_customer",
+              "contains_defect": true
+            },
+            {
+              "x_mm": 1300.0,
+              "y_mm": 1374.0,
+              "length_mm": 1500.0,
+              "width_mm": 426.0,
+              "area_m2": 0.639,
+              "classification": "return_to_customer",
+              "contains_defect": true
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 1374.0,
+              "length_mm": 1200.0,
+              "width_mm": 426.0,
+              "area_m2": 0.5112,
+              "classification": "return_to_customer",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 0.0,
+              "length_mm": 396.5,
+              "width_mm": 600.0,
+              "area_m2": 0.2379,
+              "classification": "return_to_customer",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 603.5,
+              "length_mm": 396.5,
+              "width_mm": 600.0,
+              "area_m2": 0.2379,
+              "classification": "return_to_customer",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 1374.0,
+              "length_mm": 396.5,
+              "width_mm": 426.0,
+              "area_m2": 0.168909,
+              "classification": "return_to_customer",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 603.5,
+              "length_mm": 93.0,
+              "width_mm": 600.0,
+              "area_m2": 0.0558,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 0.0,
+              "length_mm": 93.0,
+              "width_mm": 536.5,
+              "area_m2": 0.049895,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 1374.0,
+              "length_mm": 93.0,
+              "width_mm": 426.0,
+              "area_m2": 0.039618,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 1207.0,
+              "length_mm": 396.5,
+              "width_mm": 80.0,
+              "area_m2": 0.03172,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 1290.5,
+              "length_mm": 396.5,
+              "width_mm": 80.0,
+              "area_m2": 0.03172,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 1207.0,
+              "length_mm": 93.0,
+              "width_mm": 80.0,
+              "area_m2": 0.00744,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 540.0,
+              "length_mm": 93.0,
+              "width_mm": 60.0,
+              "area_m2": 0.00558,
+              "classification": "discard",
+              "contains_defect": false
+            }
+          ],
+          "defects": [
+            {
+              "id": "def-1",
+              "type": "crack",
+              "action": "avoid",
+              "x_mm": 160.0,
+              "y_mm": 290.0,
+              "length_mm": 400.0,
+              "width_mm": 250.0
+            },
+            {
+              "id": "def-2",
+              "type": "colour patch",
+              "action": "show",
+              "x_mm": 1920.0,
+              "y_mm": 1320.0,
+              "length_mm": 300.0,
+              "width_mm": 300.0
+            }
+          ],
+          "used_area_m2": 2.72,
+          "waste_pct": 52.78,
+          "shared_cuts": 5,
+          "cuts_stopping_inside": 5,
+          "warnings": [
+            "Piece BS-11#2 lies over defect 'def-2' (marked 'show')."
+          ]
+        }
+      ],
+      "unplaced": [],
+      "unused_slab_ids": [],
+      "check": {
+        "passed": true,
+        "errors": [],
+        "warnings": [
+          {
+            "rule": "long_narrow_piece",
+            "slab_id": "os-slab-2001",
+            "pieces": [
+              "BS-11#1"
+            ],
+            "message": "Piece BS-11#1 is long and narrow (1500 x 80 mm) and may break. (Placeholder rule.)"
+          },
+          {
+            "rule": "long_narrow_piece",
+            "slab_id": "os-slab-2001",
+            "pieces": [
+              "BS-11#2"
+            ],
+            "message": "Piece BS-11#2 is long and narrow (1500 x 80 mm) and may break. (Placeholder rule.)"
+          }
+        ],
+        "checks_run": [
+          "every_piece_once",
+          "slab_assignment",
+          "sizes_unchanged",
+          "pieces_inside_slab",
+          "no_overlap",
+          "blade_gap",
+          "avoid_defects",
+          "cuts_cover_pieces",
+          "cuts_clear_of_pieces",
+          "run_out_clear",
+          "edge_to_edge_claims",
+          "offcuts",
+          "figures"
+        ],
+        "not_checked": [
+          "min_piece_side_mm",
+          "max_cut_length_mm",
+          "min_piece_width_by_material_mm.marble",
+          "min_piece_width_by_material_mm.other",
+          "manufacturability of non-rectangular outlines (inside corners, curves)"
+        ]
+      }
+    },
+    {
+      "objective": "largest_offcut",
+      "also_best_for": [],
+      "figures": {
+        "pieces_placed": 5,
+        "pieces_not_placed": 0,
+        "slabs_used": 1,
+        "used_area_m2": 2.72,
+        "slab_area_m2": 5.76,
+        "waste_pct": 52.78,
+        "scrap_area_m2": 0.866,
+        "largest_offcut_m2": 1.0544,
+        "cuts": 9,
+        "shared_cuts": 5,
+        "cuts_stopping_inside": 8,
+        "total_cut_length_m": 15.412
+      },
+      "slabs": [
+        {
+          "slab_id": "os-slab-2001",
+          "serial": "DEMO-0002-07",
+          "length_mm": 3200.0,
+          "width_mm": 1800.0,
+          "ownership": "customer",
+          "material": "granite",
+          "pieces": [
+            {
+              "code": "CT-10",
+              "instance": 1,
+              "x_mm": 1300.0,
+              "y_mm": 0.0,
+              "length_mm": 1500.0,
+              "width_mm": 600.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "CT-10",
+              "instance": 2,
+              "x_mm": 1300.0,
+              "y_mm": 603.5,
+              "length_mm": 1500.0,
+              "width_mm": 600.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "BS-11",
+              "instance": 1,
+              "x_mm": 1300.0,
+              "y_mm": 1207.0,
+              "length_mm": 1500.0,
+              "width_mm": 80.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "flags": [],
+              "warnings": [
+                "Long narrow piece (1500 x 80 mm, minimum width for granite is 40 mm): may break. (Placeholder rule.)"
+              ]
+            },
+            {
+              "code": "BS-11",
+              "instance": 2,
+              "x_mm": 1300.0,
+              "y_mm": 1290.5,
+              "length_mm": 1500.0,
+              "width_mm": 80.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "flags": [],
+              "warnings": [
+                "Long narrow piece (1500 x 80 mm, minimum width for granite is 40 mm): may break. (Placeholder rule.)"
+              ]
+            },
+            {
+              "code": "L-12",
+              "instance": 1,
+              "x_mm": 0.0,
+              "y_mm": 540.0,
+              "length_mm": 1200.0,
+              "width_mm": 800.0,
+              "rotation_deg": 0,
+              "outline_mm": [
+                [
+                  0.0,
+                  1340.0
+                ],
+                [
+                  1200.0,
+                  1340.0
+                ],
+                [
+                  1200.0,
+                  940.0
+                ],
+                [
+                  500.0,
+                  940.0
+                ],
+                [
+                  500.0,
+                  540.0
+                ],
+                [
+                  0.0,
+                  540.0
+                ]
+              ],
+              "flags": [
+                "inside_corner",
+                "hand_finish"
+              ],
+              "warnings": [
+                "1 inside corner(s) at 90 degrees: the saw stops 70 mm before the corner and the rest is cut by hand.",
+                "Nested by its bounding rectangle. The real outline is kept, but it was NOT checked for manufacturability."
+              ]
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                1372.25
+              ],
+              "end_mm": [
+                3200.0,
+                1372.25
+              ],
+              "length_mm": 3200.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "BS-11#2"
+              ]
+            },
+            {
+              "order": 2,
+              "orientation": "horizontal",
+              "start_mm": [
+                1300.0,
+                601.75
+              ],
+              "end_mm": [
+                3200.0,
+                601.75
+              ],
+              "length_mm": 1900.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "CT-10#1",
+                "CT-10#2"
+              ]
+            },
+            {
+              "order": 3,
+              "orientation": "horizontal",
+              "start_mm": [
+                1300.0,
+                1205.25
+              ],
+              "end_mm": [
+                3200.0,
+                1205.25
+              ],
+              "length_mm": 1900.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "CT-10#2",
+                "BS-11#1"
+              ]
+            },
+            {
+              "order": 4,
+              "orientation": "horizontal",
+              "start_mm": [
+                1300.0,
+                1288.75
+              ],
+              "end_mm": [
+                3200.0,
+                1288.75
+              ],
+              "length_mm": 1900.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "BS-11#1",
+                "BS-11#2"
+              ]
+            },
+            {
+              "order": 5,
+              "orientation": "vertical",
+              "start_mm": [
+                1298.25,
+                0.0
+              ],
+              "end_mm": [
+                1298.25,
+                1370.5
+              ],
+              "length_mm": 1370.5,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "CT-10#1",
+                "CT-10#2",
+                "BS-11#1",
+                "BS-11#2"
+              ]
+            },
+            {
+              "order": 6,
+              "orientation": "vertical",
+              "start_mm": [
+                2801.75,
+                0.0
+              ],
+              "end_mm": [
+                2801.75,
+                1370.5
+              ],
+              "length_mm": 1370.5,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": true,
+              "serves": [
+                "CT-10#1",
+                "CT-10#2",
+                "BS-11#1",
+                "BS-11#2"
+              ]
+            },
+            {
+              "order": 7,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                538.25
+              ],
+              "end_mm": [
+                1200.0,
+                538.25
+              ],
+              "length_mm": 1200.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "L-12#1"
+              ]
+            },
+            {
+              "order": 8,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                1341.75
+              ],
+              "end_mm": [
+                1200.0,
+                1341.75
+              ],
+              "length_mm": 1200.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "L-12#1"
+              ]
+            },
+            {
+              "order": 9,
+              "orientation": "vertical",
+              "start_mm": [
+                1201.75,
+                0.0
+              ],
+              "end_mm": [
+                1201.75,
+                1370.5
+              ],
+              "length_mm": 1370.5,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "L-12#1"
+              ]
+            }
+          ],
+          "offcuts": [
+            {
+              "x_mm": 0.0,
+              "y_mm": 1470.5,
+              "length_mm": 3200.0,
+              "width_mm": 329.5,
+              "area_m2": 1.0544,
+              "classification": "return_to_customer",
+              "contains_defect": true
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 1200.0,
+              "width_mm": 536.5,
+              "area_m2": 0.6438,
+              "classification": "return_to_customer",
+              "contains_defect": true
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 0.0,
+              "length_mm": 396.5,
+              "width_mm": 600.0,
+              "area_m2": 0.2379,
+              "classification": "return_to_customer",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 603.5,
+              "length_mm": 396.5,
+              "width_mm": 600.0,
+              "area_m2": 0.2379,
+              "classification": "return_to_customer",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1300.0,
+              "y_mm": 1374.0,
+              "length_mm": 1500.0,
+              "width_mm": 96.5,
+              "area_m2": 0.14475,
+              "classification": "discard",
+              "contains_defect": true
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 1374.0,
+              "length_mm": 1200.0,
+              "width_mm": 96.5,
+              "area_m2": 0.1158,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 603.5,
+              "length_mm": 93.0,
+              "width_mm": 600.0,
+              "area_m2": 0.0558,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 0.0,
+              "length_mm": 93.0,
+              "width_mm": 536.5,
+              "area_m2": 0.049895,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 1374.0,
+              "length_mm": 396.5,
+              "width_mm": 96.5,
+              "area_m2": 0.038262,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 1207.0,
+              "length_mm": 396.5,
+              "width_mm": 80.0,
+              "area_m2": 0.03172,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2803.5,
+              "y_mm": 1290.5,
+              "length_mm": 396.5,
+              "width_mm": 80.0,
+              "area_m2": 0.03172,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 1374.0,
+              "length_mm": 93.0,
+              "width_mm": 96.5,
+              "area_m2": 0.008974,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 1207.0,
+              "length_mm": 93.0,
+              "width_mm": 80.0,
+              "area_m2": 0.00744,
+              "classification": "discard",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1203.5,
+              "y_mm": 540.0,
+              "length_mm": 93.0,
+              "width_mm": 60.0,
+              "area_m2": 0.00558,
+              "classification": "discard",
+              "contains_defect": false
+            }
+          ],
+          "defects": [
+            {
+              "id": "def-1",
+              "type": "crack",
+              "action": "avoid",
+              "x_mm": 160.0,
+              "y_mm": 290.0,
+              "length_mm": 400.0,
+              "width_mm": 250.0
+            },
+            {
+              "id": "def-2",
+              "type": "colour patch",
+              "action": "show",
+              "x_mm": 1920.0,
+              "y_mm": 1320.0,
+              "length_mm": 300.0,
+              "width_mm": 300.0
+            }
+          ],
+          "used_area_m2": 2.72,
+          "waste_pct": 52.78,
+          "shared_cuts": 5,
+          "cuts_stopping_inside": 8,
+          "warnings": [
+            "Piece BS-11#2 lies over defect 'def-2' (marked 'show')."
+          ]
+        }
+      ],
+      "unplaced": [],
+      "unused_slab_ids": [],
+      "check": {
+        "passed": true,
+        "errors": [],
+        "warnings": [
+          {
+            "rule": "long_narrow_piece",
+            "slab_id": "os-slab-2001",
+            "pieces": [
+              "BS-11#1"
+            ],
+            "message": "Piece BS-11#1 is long and narrow (1500 x 80 mm) and may break. (Placeholder rule.)"
+          },
+          {
+            "rule": "long_narrow_piece",
+            "slab_id": "os-slab-2001",
+            "pieces": [
+              "BS-11#2"
+            ],
+            "message": "Piece BS-11#2 is long and narrow (1500 x 80 mm) and may break. (Placeholder rule.)"
+          }
+        ],
+        "checks_run": [
+          "every_piece_once",
+          "slab_assignment",
+          "sizes_unchanged",
+          "pieces_inside_slab",
+          "no_overlap",
+          "blade_gap",
+          "avoid_defects",
+          "cuts_cover_pieces",
+          "cuts_clear_of_pieces",
+          "run_out_clear",
+          "edge_to_edge_claims",
+          "offcuts",
+          "figures"
+        ],
+        "not_checked": [
+          "min_piece_side_mm",
+          "max_cut_length_mm",
+          "min_piece_width_by_material_mm.marble",
+          "min_piece_width_by_material_mm.other",
+          "manufacturability of non-rectangular outlines (inside corners, curves)"
+        ]
+      }
+    }
+  ],
+  "rules_used": {
+    "edge_trim_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Slab sizes sent by the OS are already the usable size.",
+      "value": 0.0
+    },
+    "blade_width_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Pieces that share one straight cut line are separated by the blade only. Factory range 3.25-3.5 mm. No gap at the slab edge.",
+      "value": 3.5
+    },
+    "run_out_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "The blade runs this far past the end of a cut. That strip, one blade wide, must not touch any piece. It may cross waste, a cut line or the slab edge.",
+      "value": 100.0
+    },
+    "pieces_can_be_moved_between_cuts": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "Pieces stay where they are until the whole slab is finished.",
+      "value": false
+    },
+    "allow_rotation_90": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "A piece can switch this off for itself with can_rotate: false.",
+      "value": true
+    },
+    "min_piece_side_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "",
+      "value": null
+    },
+    "max_cut_length_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "",
+      "value": null
+    },
+    "inside_corner_stop_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "The saw stops this far before a 90-degree inside corner; the rest is cut by hand.",
+      "value": 70.0
+    },
+    "min_piece_width_by_material_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Narrower pieces get a warning. None = not set for that material.",
+      "value": {
+        "marble": null,
+        "granite": 40.0,
+        "quartzite": 70.0,
+        "other": null
+      }
+    },
+    "long_piece_length_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Placeholder. Pieces longer than this get the narrow-piece check.",
+      "value": 1000.0
+    },
+    "long_piece_margin_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Placeholder. A long piece within this distance of its minimum width gets a warning, because long narrow pieces break.",
+      "value": 50.0
+    },
+    "company_offcut_min_mm": {
+      "unit": "mm x mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Company stone is kept as stock only if BOTH sides are strictly over.",
+      "value": [
+        1200.0,
+        600.0
+      ]
+    },
+    "customer_offcut_min_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Customer stone is returned only if the SHORT side is strictly over.",
+      "value": 200.0
+    },
+    "min_offcut_listed_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Leftover strips with a short side below this are counted as waste but not listed one by one.",
+      "value": 50.0
+    }
+  },
+  "unconfirmed_rules": [
+    "run_out_mm",
+    "pieces_can_be_moved_between_cuts",
+    "allow_rotation_90",
+    "min_piece_side_mm",
+    "max_cut_length_mm",
+    "inside_corner_stop_mm",
+    "min_piece_width_by_material_mm",
+    "long_piece_length_mm",
+    "long_piece_margin_mm",
+    "min_offcut_listed_mm"
+  ],
+  "rules_not_checked": [
+    "min_piece_side_mm",
+    "max_cut_length_mm",
+    "min_piece_width_by_material_mm.marble",
+    "min_piece_width_by_material_mm.other"
+  ],
+  "warnings": [
+    "Slab 'os-slab-2001': defect 'def-2' is marked 'show' - pieces may be placed over it.",
+    "Slab 'os-slab-2001': Defect 'def-3' has no x / y / length_cm / width_cm, so it was not placed on the slab and NOT taken into account. Its position was not guessed."
+  ],
+  "notes": [
+    "Positions are the bottom-left corner of each piece, in mm from the slab's bottom-left corner; x runs along the slab length.",
+    "Pieces with an outline are nested by their bounding rectangle. The outline is kept, but it was not checked for manufacturability.",
+    "Cut start and end points are the centre line of the blade."
+  ]
+}

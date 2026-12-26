@@ -30,13 +30,17 @@ from __future__ import annotations
 
 import io
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Sequence
 
 import ezdxf
 import ezdxf.enums
 
 from placement_engine.calibration.policy import INTER_PIECE_SPACING_MM
+from placement_engine.cutting.legacy import (
+    PiecesDoNotFitError,
+    plan_slab_positions,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -166,6 +170,7 @@ _VERDICT_ORDER = (
     "exact_edge",
     "tight",
     "insufficient_margin",
+    "does_not_fit_together",
     "does_not_fit",
     "unknown_slab",
 )
@@ -460,7 +465,52 @@ def validate_factory_fit(
             manufacturing_margin_height_mm=mfg_margin_h,
             profile=policy.profile,
         ))
-    return out
+    return _check_pieces_fit_together(out, policy)
+
+
+def _effective_trim(policy: MarginPolicy) -> float:
+    """Edge trim the layout really uses: only the strict profile takes
+    a trim off the slab (same rule as ``usable_slab_size``)."""
+    return policy.edge_trim_mm if policy.uses_trim else 0.0
+
+
+def _check_pieces_fit_together(
+    results: list[FactoryFitResult], policy: MarginPolicy,
+) -> list[FactoryFitResult]:
+    """Second pass: pieces that each fit their slab alone must also fit
+    it TOGETHER. Slabs carrying two or more otherwise-ready pieces are
+    laid out with the cut-plan planner; if that fails, every piece on
+    the slab is marked ``does_not_fit_together`` with a reason naming
+    the slab and the pieces."""
+    by_slab: dict[str, list[int]] = {}
+    for i, r in enumerate(results):
+        if r.factory_ready and r.slab_width_mm > 0 and r.slab_height_mm > 0:
+            by_slab.setdefault(r.slab_id, []).append(i)
+    for slab_id, idxs in by_slab.items():
+        if len(idxs) < 2:
+            continue
+        first = results[idxs[0]]
+        try:
+            plan_slab_positions(
+                slab_id, first.slab_width_mm, first.slab_height_mm,
+                [
+                    (results[i].piece_id, results[i].piece_width_mm,
+                     results[i].piece_height_mm)
+                    for i in idxs
+                ],
+                edge_trim_mm=_effective_trim(policy),
+                spacing_mm=INTER_PIECE_SPACING_MM,
+                size_tolerance_mm=policy.exact_edge_epsilon_mm,
+            )
+        except PiecesDoNotFitError as exc:
+            for i in idxs:
+                results[i] = replace(
+                    results[i],
+                    verdict="does_not_fit_together",
+                    factory_ready=False,
+                    reason=str(exc),
+                )
+    return results
 
 
 def _describe_insufficient(
@@ -541,39 +591,61 @@ def _translate_polygon(
     return [(x + dx, y + dy) for x, y in polygon]
 
 
-def _place_piece_in_slab(
-    polygon: Sequence[tuple[float, float]],
-    rotation_needed: bool,
-    slab_origin: tuple[float, float],
-    inset: float,
-) -> list[tuple[float, float]]:
-    """Rotate + translate a piece polygon into its slab local frame.
+def _planned_slab_polygons(
+    slab_assignments: Sequence[AssignmentInput],
+    policy: MarginPolicy,
+) -> list[list[tuple[float, float]]]:
+    """Lay out every piece assigned to ONE slab and return each piece's
+    polygon in slab-local coordinates (origin at the slab's bottom-left
+    corner), in the order given. An empty list entry means the piece has
+    no drawable polygon.
 
-    The piece polygon comes in FLOOR coordinates; for the factory
-    layout we want it sitting inside the slab rectangle at
-    ``(slab_x + inset, slab_y + inset)``. Applies the assigned
-    rotation first, then translates the piece's bbox min to the
-    inset corner.
+    Positions come from a checked cut plan: pieces sit inside the usable
+    area, never overlap, and keep the factory's fixed spacing between
+    neighbours. The blade kerf is NOT added as an offset from the slab
+    edge. Raises ``PiecesDoNotFitError`` (a ``ValueError``) naming the
+    slab and the pieces when they do not fit together.
     """
-    if not polygon:
-        return []
-    # Rotate around the piece centroid so the resulting bbox is
-    # tight around the rotated shape (rotating around (0,0) would
-    # translate the piece off into some far corner first).
-    xs = [pt[0] for pt in polygon]
-    ys = [pt[1] for pt in polygon]
-    cx = (min(xs) + max(xs)) / 2.0
-    cy = (min(ys) + max(ys)) / 2.0
-    if rotation_needed:
-        rotated = _rotate_polygon(polygon, 90.0, (cx, cy))
-    else:
-        rotated = list(polygon)
-    rxs = [pt[0] for pt in rotated]
-    rys = [pt[1] for pt in rotated]
-    xmin = min(rxs)
-    ymin = min(rys)
-    sx, sy = slab_origin
-    return _translate_polygon(rotated, sx + inset - xmin, sy + inset - ymin)
+    a0 = slab_assignments[0]
+    rotated_polys: list[list[tuple[float, float]]] = []
+    items: list[tuple[str, float, float]] = []
+    index_of: list[int | None] = []
+    for a in slab_assignments:
+        if len(a.polygon) < 3:
+            rotated_polys.append([])
+            index_of.append(None)
+            continue
+        xs = [pt[0] for pt in a.polygon]
+        ys = [pt[1] for pt in a.polygon]
+        if a.rotation_needed:
+            # Rotate around the bbox centre so the result stays tight.
+            pivot = ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
+            rotated = _rotate_polygon(a.polygon, 90.0, pivot)
+        else:
+            rotated = [(float(x), float(y)) for x, y in a.polygon]
+        rxs = [pt[0] for pt in rotated]
+        rys = [pt[1] for pt in rotated]
+        rotated_polys.append(rotated)
+        index_of.append(len(items))
+        items.append((a.piece_id, max(rxs) - min(rxs), max(rys) - min(rys)))
+    positions = plan_slab_positions(
+        a0.slab_id, a0.slab_width_mm, a0.slab_height_mm, items,
+        edge_trim_mm=_effective_trim(policy),
+        spacing_mm=INTER_PIECE_SPACING_MM,
+        size_tolerance_mm=policy.exact_edge_epsilon_mm,
+    ) if items else []
+    out: list[list[tuple[float, float]]] = []
+    for rotated, idx in zip(rotated_polys, index_of):
+        if idx is None:
+            out.append([])
+            continue
+        x, y = positions[idx]
+        out.append(_translate_polygon(
+            rotated,
+            x - min(pt[0] for pt in rotated),
+            y - min(pt[1] for pt in rotated),
+        ))
+    return out
 
 
 def _ensure_layers(doc: "ezdxf.document.Drawing") -> None:
@@ -595,25 +667,28 @@ def build_factory_dxf_bytes(
     policy: MarginPolicy,
     fit_results: Sequence[FactoryFitResult] | None = None,
 ) -> bytes:
-    """Emit a factory cut plan DXF.
+    """Emit a factory cut plan DXF (overview of every slab).
 
     Contract:
 
-      * One rectangle per assigned slab on ``SLAB_BOUNDARIES`` with
-        the slab's real w × h.
-      * A dashed rectangle on ``SLAB_USABLE_AREA`` showing the
-        allowed cut region after ``edge_trim + blade_kerf``.
-      * The assigned piece polygon on ``CUT_PIECES`` placed inside
-        the slab at ``edge_trim + blade_kerf`` from the bottom-left
-        corner. Rotation is applied when the matcher said so.
-      * ``PIECE_LABELS`` — piece id, centred inside the piece.
-      * ``SLAB_INFO`` — slab id above the boundary, and a metadata
-        strip under the piece with cut dims / rotation / waste /
-        fit verdict.
+      * ONE rectangle per slab on ``SLAB_BOUNDARY`` with the slab's
+        real w x h — a slab that carries several pieces is drawn once,
+        with all of them inside it.
+      * A dashed rectangle on ``SLAB_USABLE_AREA`` showing the allowed
+        cut region.
+      * Every assigned piece polygon on ``CUT_PIECES`` at its position
+        from the checked cut plan (inside the usable area, no overlap,
+        no kerf offset from the slab edge). Rotation is applied when
+        the matcher said so.
+      * ``LABELS`` — piece id centred inside each piece, slab id above
+        the boundary, fit verdict under it.
+      * ``DIMENSIONS`` — slab dims above, one cut line per piece below.
 
     The slab rectangles are packed into a grid so the operator can
-    open the file and see every slab at once instead of having to
-    disambiguate overlapping cut plans.
+    open the file and see every slab at once.
+
+    Raises ``PiecesDoNotFitError`` (a ``ValueError``) naming the slab
+    and the pieces if the pieces on a slab do not fit together.
     """
     doc = ezdxf.new(dxfversion="R2013", setup=True)
     doc.units = ezdxf.units.MM
@@ -641,24 +716,30 @@ def build_factory_dxf_bytes(
         max(a.slab_width_mm, a.slab_height_mm) for a in assignments
     )
     text_h = _label_text_height(max_slab_dim)
-    inset = policy.edge_trim_mm + policy.blade_kerf_mm
+    trim = _effective_trim(policy)
+
+    # One tile per SLAB (not per piece). Lay every slab out first so a
+    # slab whose pieces do not fit together stops the export before
+    # anything is drawn.
+    groups = group_by_slab(assignments)
+    layouts = {
+        slab_id: _planned_slab_polygons(group, policy)
+        for slab_id, group in groups.items()
+    }
 
     # Grid layout: pack slabs left-to-right, wrap after a row of
-    # roughly a square. Compute cols from the count so a 4-piece
-    # export produces 2×2, 9-piece → 3×3, etc.
-    n = len(assignments)
+    # roughly a square.
+    n = len(groups)
     cols = max(1, int(math.ceil(math.sqrt(n))))
-    max_row_w = 0.0
-    row_h = 0.0
     col = 0
     x_cursor = 0.0
     y_cursor = 0.0
-    row_slabs: list[float] = []
+    row_h = 0.0
 
-    for idx, a in enumerate(assignments):
-        # Slab boundary rectangle at (x_cursor, y_cursor).
+    for slab_id, group in groups.items():
+        a0 = group[0]
         sx, sy = x_cursor, y_cursor
-        sw, sh = a.slab_width_mm, a.slab_height_mm
+        sw, sh = a0.slab_width_mm, a0.slab_height_mm
         msp.add_lwpolyline(
             [(sx, sy), (sx + sw, sy),
              (sx + sw, sy + sh), (sx, sy + sh)],
@@ -669,11 +750,10 @@ def build_factory_dxf_bytes(
         # Usable-area rectangle (dashed) inside the boundary.
         usable_w, usable_h = policy.usable_slab_size(sw, sh)
         if usable_w > 0 and usable_h > 0:
-            ux0 = sx + policy.edge_trim_mm
-            uy0 = sy + policy.edge_trim_mm
             usable = msp.add_lwpolyline(
-                [(ux0, uy0), (ux0 + usable_w, uy0),
-                 (ux0 + usable_w, uy0 + usable_h), (ux0, uy0 + usable_h)],
+                [(sx + trim, sy + trim), (sx + trim + usable_w, sy + trim),
+                 (sx + trim + usable_w, sy + trim + usable_h),
+                 (sx + trim, sy + trim + usable_h)],
                 close=True,
                 dxfattribs={"layer": "SLAB_USABLE_AREA"},
             )
@@ -681,109 +761,91 @@ def build_factory_dxf_bytes(
             # if the DXF viewer doesn't have the DASHED linetype.
             usable.dxf.linetype = "DASHED"
 
-        # Place the piece inside the slab at (inset, inset) from the
-        # bottom-left corner.
-        placed = _place_piece_in_slab(
-            a.polygon, a.rotation_needed, (sx, sy), inset,
-        )
-        if len(placed) >= 3:
-            msp.add_lwpolyline(
-                placed, close=True,
-                dxfattribs={"layer": "CUT_PIECES"},
-            )
-            pxs = [pt[0] for pt in placed]
-            pys = [pt[1] for pt in placed]
-            pcx = (min(pxs) + max(pxs)) / 2.0
-            pcy = (min(pys) + max(pys)) / 2.0
-
-            # Piece id — centred inside the piece.
-            piece_label = msp.add_text(
-                a.piece_id,
-                height=text_h,
-                dxfattribs={"layer": "LABELS"},
-            )
-            piece_label.set_placement(
-                (pcx, pcy),
-                align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER,
-            )
-
-        # Slab id — above the slab boundary. Kept above so it doesn't
-        # collide with the piece label.
-        head = f"SLAB {a.slab_id}"
-        if a.slab_serial:
-            head += f" · S/N {a.slab_serial}"
-        head_txt = msp.add_text(
+        # Slab id — above the slab boundary.
+        head = f"SLAB {slab_id}"
+        if a0.slab_serial:
+            head += f" · S/N {a0.slab_serial}"
+        msp.add_text(
             head, height=text_h * 0.9,
             dxfattribs={"layer": "LABELS"},
-        )
-        head_txt.set_placement(
+        ).set_placement(
             (sx, sy + sh + text_h * 0.4),
             align=ezdxf.enums.TextEntityAlignment.LEFT,
         )
 
-        # Slab dims — under the slab id. Physical (Excel) size is the
-        # traceable label; the usable rectangle (what's actually cut
-        # against — the SLAB_BOUNDARY geometry) is noted alongside it.
-        # On the DIMENSIONS layer so dimension-only viewers pick them
-        # up.
-        dims = (
-            f"slab {a.label_width_mm:.0f} × {a.label_height_mm:.0f} mm"
-            f" (usable {a.slab_width_mm:.0f} × {a.slab_height_mm:.0f} mm)"
-        )
-        dims_txt = msp.add_text(
-            dims, height=text_h * 0.55,
+        # Slab dims — physical (Excel) size is the traceable label; the
+        # usable rectangle (the SLAB_BOUNDARY geometry) is noted
+        # alongside it.
+        msp.add_text(
+            (
+                f"slab {a0.label_width_mm:.0f} × {a0.label_height_mm:.0f} mm"
+                f" (usable {sw:.0f} × {sh:.0f} mm)"
+            ),
+            height=text_h * 0.55,
             dxfattribs={"layer": "DIMENSIONS"},
-        )
-        dims_txt.set_placement(
+        ).set_placement(
             (sx, sy + sh + text_h * 0.4 + text_h * 1.05),
             align=ezdxf.enums.TextEntityAlignment.LEFT,
         )
 
-        # Cut summary — under the slab boundary.
-        cut_w = a.cut_width_mm
-        cut_h = a.cut_height_mm
-        rot = " · ↻90°" if a.rotation_needed else ""
-        waste = (
-            f" · waste {a.waste_fraction * 100:.0f}%"
-            if a.waste_fraction is not None else ""
-        )
-        cut_line = (
-            f"cut {cut_w:.0f} × {cut_h:.0f} mm{rot}{waste}"
-        )
-        cut_txt = msp.add_text(
-            cut_line, height=text_h * 0.55,
-            dxfattribs={"layer": "DIMENSIONS"},
-        )
-        cut_txt.set_placement(
-            (sx, sy - text_h * 0.8),
-            align=ezdxf.enums.TextEntityAlignment.LEFT,
-        )
+        # Pieces, at their planned positions, plus one summary line per
+        # piece under the slab.
+        line_y = sy - text_h * 0.8
+        for a, local in zip(group, layouts[slab_id]):
+            if len(local) >= 3:
+                placed = _translate_polygon(local, sx, sy)
+                msp.add_lwpolyline(
+                    placed, close=True,
+                    dxfattribs={"layer": "CUT_PIECES"},
+                )
+                pxs = [pt[0] for pt in placed]
+                pys = [pt[1] for pt in placed]
+                msp.add_text(
+                    a.piece_id, height=text_h,
+                    dxfattribs={"layer": "LABELS"},
+                ).set_placement(
+                    ((min(pxs) + max(pxs)) / 2.0, (min(pys) + max(pys)) / 2.0),
+                    align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER,
+                )
 
-        # Fit verdict text (if we have one). Sits under the cut line.
-        result = fit_by_key.get((a.piece_id, a.slab_id))
-        if result is not None:
-            verdict = (
-                f"fit: {result.verdict}"
-                f" · margin {result.margin_width_mm:+.1f} × "
-                f"{result.margin_height_mm:+.1f} mm"
+            rot = " · ↻90°" if a.rotation_needed else ""
+            waste = (
+                f" · waste {a.waste_fraction * 100:.0f}%"
+                if a.waste_fraction is not None else ""
             )
-            verdict_txt = msp.add_text(
-                verdict, height=text_h * 0.5,
-                dxfattribs={"layer": "LABELS"},
-            )
-            verdict_txt.set_placement(
-                (sx, sy - text_h * 0.8 - text_h * 0.9),
+            prefix = f"{a.piece_id}: " if len(group) > 1 else ""
+            msp.add_text(
+                f"{prefix}cut {a.cut_width_mm:.0f} × {a.cut_height_mm:.0f} mm{rot}{waste}",
+                height=text_h * 0.55,
+                dxfattribs={"layer": "DIMENSIONS"},
+            ).set_placement(
+                (sx, line_y),
                 align=ezdxf.enums.TextEntityAlignment.LEFT,
             )
+            line_y -= text_h * 0.9
 
-        # Advance the grid cursor.
-        row_slabs.append(sh)
+            result = fit_by_key.get((a.piece_id, a.slab_id))
+            if result is not None:
+                msp.add_text(
+                    (
+                        f"fit: {result.verdict}"
+                        f" · margin {result.margin_width_mm:+.1f} × "
+                        f"{result.margin_height_mm:+.1f} mm"
+                    ),
+                    height=text_h * 0.5,
+                    dxfattribs={"layer": "LABELS"},
+                ).set_placement(
+                    (sx, line_y),
+                    align=ezdxf.enums.TextEntityAlignment.LEFT,
+                )
+                line_y -= text_h * 0.9
+
+        # Advance the grid cursor. Leave room under the slab for its
+        # per-piece text lines.
+        row_h = max(row_h, sh + (sy - line_y))
         col += 1
         if col >= cols:
             col = 0
-            max_row_w = max(max_row_w, x_cursor + sw)
-            row_h = max(row_h, max(row_slabs)) if row_slabs else 0.0
-            row_slabs = []
             y_cursor += row_h + _SLAB_GAP_MM + text_h * 3.0
             x_cursor = 0.0
             row_h = 0.0
@@ -825,18 +887,20 @@ def build_single_slab_dxf_bytes(
       * Dashed usable area on ``SLAB_USABLE_AREA`` inside the
         boundary.
       * Every piece assigned to this slab rendered on
-        ``CUT_PIECES`` at the ``edge_trim + kerf`` offset from the
-        slab's usable-area origin. When multiple pieces share a slab
-        they are stacked vertically inside the usable area (a simple
-        "shelf" packer — one piece per row) separated by the fixed
-        ``INTER_PIECE_SPACING_MM`` (5 mm, not kerf) so cuts don't
-        overlap.
+        ``CUT_PIECES`` at its position from the checked cut plan:
+        inside the usable area, never overlapping, with the fixed
+        ``INTER_PIECE_SPACING_MM`` (5 mm, not kerf) between
+        neighbours. The blade kerf is NOT added as an offset from the
+        slab edge.
       * ``LABELS`` — slab id header + per-piece labels centred
         inside each piece.
       * ``DIMENSIONS`` — slab and per-piece dimension text.
 
     Callers must pass at least one assignment; every assignment
     must share the same ``slab_id``.
+
+    Raises ``PiecesDoNotFitError`` (a ``ValueError``) naming the slab
+    and the pieces if they do not fit on the slab together.
     """
     if not slab_assignments:
         raise ValueError("build_single_slab_dxf_bytes: no assignments")
@@ -855,6 +919,10 @@ def build_single_slab_dxf_bytes(
     msp = doc.modelspace()
 
     text_h = _label_text_height(max(sw, sh))
+    trim = _effective_trim(policy)
+    # Lay the pieces out before drawing anything, so a slab whose pieces
+    # do not fit together produces an error, not a half-drawn file.
+    layout = _planned_slab_polygons(slab_assignments, policy)
 
     # Slab boundary (closed).
     msp.add_lwpolyline(
@@ -866,8 +934,8 @@ def build_single_slab_dxf_bytes(
     # Usable area (dashed).
     usable_w, usable_h = policy.usable_slab_size(sw, sh)
     if usable_w > 0 and usable_h > 0:
-        ux0 = policy.edge_trim_mm
-        uy0 = policy.edge_trim_mm
+        ux0 = trim
+        uy0 = trim
         usable = msp.add_lwpolyline(
             [(ux0, uy0), (ux0 + usable_w, uy0),
              (ux0 + usable_w, uy0 + usable_h), (ux0, uy0 + usable_h)],
@@ -903,47 +971,26 @@ def build_single_slab_dxf_bytes(
         for r in fit_results:
             fit_by_key[(r.piece_id, r.slab_id)] = r
 
-    # Shelf packer: stack pieces vertically inside the usable area.
-    # Every piece gets the LEFT edge of the usable region as its x
-    # origin; y advances by piece_height + INTER_PIECE_SPACING_MM per
-    # row (the factory's fixed 5 mm gap — no kerf added on top). This
-    # isn't optimal packing, but it's deterministic, easy for the
-    # operator to read, and the common case is 1 piece / slab anyway.
-    y_cursor = policy.edge_trim_mm + policy.blade_kerf_mm
-    for a in slab_assignments:
-        # Rotate the polygon around its own centroid so the bbox is
-        # tight, then translate into place.
-        xs = [pt[0] for pt in a.polygon]
-        ys = [pt[1] for pt in a.polygon]
-        cx = (min(xs) + max(xs)) / 2.0
-        cy = (min(ys) + max(ys)) / 2.0
-        if a.rotation_needed:
-            rotated = _rotate_polygon(a.polygon, 90.0, (cx, cy))
-        else:
-            rotated = list(a.polygon)
-        rxs = [pt[0] for pt in rotated]
-        rys = [pt[1] for pt in rotated]
-        rw = max(rxs) - min(rxs)
-        rh = max(rys) - min(rys)
-        x_place = policy.edge_trim_mm + policy.blade_kerf_mm
-        placed = _translate_polygon(
-            rotated, x_place - min(rxs), y_cursor - min(rys),
-        )
+    # Pieces at their planned positions (see ``_planned_slab_polygons``).
+    for a, placed in zip(slab_assignments, layout):
         if len(placed) < 3:
             continue
+        pxs = [pt[0] for pt in placed]
+        pys = [pt[1] for pt in placed]
+        x_place, y_place = min(pxs), min(pys)
+        rw = max(pxs) - x_place
+        rh = max(pys) - y_place
 
         msp.add_lwpolyline(
             placed, close=True,
             dxfattribs={"layer": "CUT_PIECES"},
         )
 
-        pcx = x_place + rw / 2.0
-        pcy = y_cursor + rh / 2.0
         msp.add_text(
             a.piece_id, height=text_h,
             dxfattribs={"layer": "LABELS"},
         ).set_placement(
-            (pcx, pcy),
+            (x_place + rw / 2.0, y_place + rh / 2.0),
             align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER,
         )
         rot = " · ↻90°" if a.rotation_needed else ""
@@ -951,6 +998,8 @@ def build_single_slab_dxf_bytes(
             f" · waste {a.waste_fraction * 100:.0f}%"
             if a.waste_fraction is not None else ""
         )
+        # Dimension + verdict text sit INSIDE the piece (top-left and
+        # bottom-left) so neighbouring pieces never cover them.
         msp.add_text(
             (
                 f"{a.piece_id}: {a.cut_width_mm:.0f} × "
@@ -959,7 +1008,7 @@ def build_single_slab_dxf_bytes(
             height=text_h * 0.5,
             dxfattribs={"layer": "DIMENSIONS"},
         ).set_placement(
-            (x_place, y_cursor + rh + text_h * 0.15),
+            (x_place + text_h * 0.2, y_place + rh - text_h * 0.7),
             align=ezdxf.enums.TextEntityAlignment.LEFT,
         )
 
@@ -974,15 +1023,9 @@ def build_single_slab_dxf_bytes(
                 height=text_h * 0.45,
                 dxfattribs={"layer": "LABELS"},
             ).set_placement(
-                (x_place, y_cursor - text_h * 0.6),
+                (x_place + text_h * 0.2, y_place + text_h * 0.25),
                 align=ezdxf.enums.TextEntityAlignment.LEFT,
             )
-
-        # Factory policy: exactly 5 mm total between neighbouring cut
-        # contours on the same slab — this IS the spacing, not an
-        # addition on top of the blade kerf (see
-        # ``placement_engine.calibration.policy.INTER_PIECE_SPACING_MM``).
-        y_cursor += rh + INTER_PIECE_SPACING_MM
 
     sink = io.StringIO()
     doc.write(sink)

@@ -1,0 +1,85 @@
+{
+  "slabs": [
+    {
+      "slab_id": "os-slab-2001",
+      "serial": "DEMO-0002-07",
+      "length_cm": 320,
+      "width_cm": 180,
+      "thickness_cm": 3,
+      "ownership": "customer",
+      "material": "granite",
+      "finish": "honed",
+      "defects": [
+        {
+          "id": "def-1",
+          "type": "crack",
+          "action": "avoid",
+          "x": 0.05,
+          "y": 0.7,
+          "length_cm": 40,
+          "width_cm": 25
+        },
+        {
+          "id": "def-2",
+          "type": "colour patch",
+          "action": "show",
+          "x": 0.6,
+          "y": 0.1,
+          "length_cm": 30,
+          "width_cm": 30
+        },
+        {
+          "id": "def-3",
+          "type": "chip",
+          "action": "avoid"
+        }
+      ]
+    }
+  ],
+  "pieces": [
+    {
+      "code": "CT-10",
+      "quantity": 2,
+      "length_cm": 150,
+      "width_cm": 60
+    },
+    {
+      "code": "BS-11",
+      "quantity": 2,
+      "length_cm": 150,
+      "width_cm": 8
+    },
+    {
+      "code": "L-12",
+      "quantity": 1,
+      "length_cm": 120,
+      "width_cm": 80,
+      "outline": [
+        [
+          0,
+          0
+        ],
+        [
+          120,
+          0
+        ],
+        [
+          120,
+          40
+        ],
+        [
+          50,
+          40
+        ],
+        [
+          50,
+          80
+        ],
+        [
+          0,
+          80
+        ]
+      ]
+    }
+  ]
+}

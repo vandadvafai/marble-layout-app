@@ -177,6 +177,20 @@ def build_cutting_plan(
     )
 
 
+def build_cut_plan_options(slabs, pieces, rules=None, *, max_options: int = 3):
+    """Suggest up to three different, independently checked cut plans.
+
+    The newer sibling of :func:`build_cutting_plan`: same rectangular-split
+    idea, plus the blade between pieces, edge trim, rotation, slab pinning,
+    defects and the blade run-out rule. Takes millimetre
+    ``SlabSpec`` / ``PieceSpec`` lists and a ``CuttingRules``; see
+    ``placement_engine.cutting.suggest`` for the details.
+    """
+    from placement_engine.cutting.suggest import suggest_cut_plans
+
+    return suggest_cut_plans(slabs, pieces, rules, max_options=max_options)
+
+
 # ---------------------------------------------------------------------------
 # placement core
 # ---------------------------------------------------------------------------
