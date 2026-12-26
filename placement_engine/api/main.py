@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from placement_engine.api.cut_plans import router as cut_plans_router
 from placement_engine.api.routes import router
+from placement_engine.api.slab_photos import router as slab_photos_router
 from placement_engine.config import ENGINE_VERSION
 
 log = logging.getLogger(__name__)
@@ -55,3 +56,5 @@ def health() -> dict:
 app.include_router(router)
 # Stateless cut-plan engine (contract v1) used by AVANDAD OS.
 app.include_router(cut_plans_router)
+# Stateless slab-photo step: one photo -> a suggested usable rectangle.
+app.include_router(slab_photos_router)

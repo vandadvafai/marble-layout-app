@@ -447,7 +447,7 @@ approval (`needs_approval: false`).
 ```json
 {
   "contract_version": "3",
-  "engine_version": "0.1.40",
+  "engine_version": "0.1.41",
   "units": "mm, origin bottom-left of the slab, x along the slab length",
   "approved": false,
   "pattern": "random",
