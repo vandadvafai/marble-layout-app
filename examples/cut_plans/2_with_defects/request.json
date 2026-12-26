@@ -34,6 +34,33 @@
           "y": 0.85
         },
         {
+          "id": "def-5",
+          "type": "vein mark",
+          "action": "ask",
+          "x": 0.45,
+          "y": 0.5,
+          "length_cm": 12,
+          "width_cm": 12
+        },
+        {
+          "id": "def-6",
+          "type": "blue",
+          "polygon": [
+            [
+              0.9,
+              1.0
+            ],
+            [
+              1.0,
+              1.0
+            ],
+            [
+              1.0,
+              0.8
+            ]
+          ]
+        },
+        {
           "id": "def-4",
           "type": "blue"
         }

@@ -1,6 +1,6 @@
 ﻿slab_id,serial,code,instance,length_mm,width_mm,x_mm,y_mm,rotation_deg,shape,flags,outside_usable_mm,needs_approval,vein_locked
-os-slab-2001,DEMO-0002-07,BS-11,1,1500.0,80.0,0.0,0.0,0,rectangle,,0.0,,
-os-slab-2001,DEMO-0002-07,BS-11,2,1500.0,80.0,1503.5,0.0,0,rectangle,,0.0,,
-os-slab-2001,DEMO-0002-07,L-12,1,1200.0,800.0,1600.0,83.5,0,outline,needs_dxf inside_corner hand_finish,0.0,,
-os-slab-2001,DEMO-0002-07,CT-10,1,1500.0,600.0,0.0,540.0,0,rectangle,,0.0,,
-os-slab-2001,DEMO-0002-07,CT-10,2,1500.0,600.0,0.0,1143.5,0,rectangle,,0.0,,
+os-slab-2001,DEMO-0002-07,CT-10,1,1500.0,600.0,360.0,0.0,0,rectangle,,0.0,,
+os-slab-2001,DEMO-0002-07,CT-10,2,600.0,1500.0,1960.0,0.0,90,rectangle,,0.0,,
+os-slab-2001,DEMO-0002-07,BS-11,1,80.0,1500.0,2563.5,0.0,90,rectangle,,0.0,,
+os-slab-2001,DEMO-0002-07,BS-11,2,80.0,1500.0,2647.0,0.0,90,rectangle,,0.0,,
+os-slab-2001,DEMO-0002-07,L-12,1,1200.0,800.0,0.0,700.0,0,outline,needs_dxf inside_corner hand_finish,0.0,,

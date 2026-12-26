@@ -30,7 +30,11 @@ LAYERS: dict[str, dict] = {
     "DEFECTS":          {"color": 6},
     "OFFCUTS":          {"color": 3},
     "STONE_OUTLINE":    {"color": 9},
+    "DRAFT":            {"color": 1},
 }
+
+DRAFT_WORD = "DRAFT"
+
 
 TABLE_COLUMNS = (
     "slab_id", "serial", "code", "instance", "length_mm", "width_mm",
@@ -43,9 +47,18 @@ def _text_height(slab: SlabPlan) -> float:
     return max(20.0, min(max(slab.length_mm, slab.width_mm) / 60.0, 200.0))
 
 
-def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules) -> bytes:
+def _status_words(draft: bool) -> str:
+    return (
+        f"{DRAFT_WORD} - not approved" if draft
+        else "approved by the designer (as stated in the request)"
+    )
+
+
+def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules, *, draft: bool = True) -> bytes:
     """One slab, drawn once, with all its pieces. Units: mm, origin at
-    the slab's bottom-left corner."""
+    the slab's bottom-left corner. ``draft`` writes DRAFT across the
+    drawing: the engine never approves a plan, so every drawing is a
+    draft unless the request says the designer approved it."""
     doc = ezdxf.new(dxfversion="R2013", setup=True)
     doc.units = ezdxf.units.MM
     for name, attrs in LAYERS.items():
@@ -85,7 +98,8 @@ def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules) -> bytes:
         + (f" · status {slab.status}" if slab.status else "")
         + (f" · group {slab.slab_group}" if slab.slab_group else "")
         + (f" · {slab.run_out_clashes} run-out clash(es)" if slab.run_out_clashes else "")
-        + " · SUGGESTION, not approved",
+        + (" · SIZE NOT CONFIRMED" if slab.needs_approval else "")
+        + f" · {_status_words(draft)}",
         height=th * 0.55, dxfattribs={"layer": "DIMENSIONS"},
     ).set_placement((0.0, width + th * 1.45), align=left)
 
@@ -98,8 +112,19 @@ def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules) -> bytes:
             ).set_placement(
                 (o.x_mm + o.length_mm / 2, o.y_mm + o.width_mm / 2), align=middle)
 
+    if draft:
+        msp.add_text(
+            DRAFT_WORD, height=min(length, width) / 4.0,
+            dxfattribs={"layer": "DRAFT"},
+        ).set_placement((length / 2, width / 2), align=middle)
+
     for d in slab.defects:
-        if d.size_known:
+        if d.polygon_mm:
+            msp.add_lwpolyline(
+                [tuple(pt) for pt in d.polygon_mm], close=True,
+                dxfattribs={"layer": "DEFECTS"},
+            )
+        elif d.size_known:
             rect(d.x_mm, d.y_mm, d.length_mm, d.width_mm, "DEFECTS")
         else:
             # A sticker: a point whose damage size is not known.
@@ -203,9 +228,11 @@ _OFFCUT_COLOURS = {
 }
 
 
-def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> bytes:
+def slab_png_bytes(
+    slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130, draft: bool = True,
+) -> bytes:
     """Preview of one slab: outline, piece codes and sizes, cut lines,
-    defects, offcuts and waste %."""
+    defects, offcuts and waste %. ``draft`` writes DRAFT across it."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -279,6 +306,19 @@ def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> by
         )
     for d in slab.defects:
         avoid = d.action == "avoid"
+        if d.polygon_mm:
+            ax.add_patch(mpatches.Polygon(
+                [tuple(pt) for pt in d.polygon_mm], closed=True,
+                facecolor="#e2574c" if avoid else "#f0a23a", alpha=0.45,
+                edgecolor="#9c1f16" if avoid else "#9a5a00", linewidth=1.0,
+                hatch="xx", zorder=5,
+            ))
+            ax.text(
+                d.x_mm + d.length_mm / 2, d.y_mm + d.width_mm / 2,
+                f"{d.action}: {d.type or d.id}", ha="center", va="center",
+                fontsize=6, color="#7a1810" if avoid else "#7a4800", zorder=6,
+            )
+            continue
         if not d.size_known:
             ax.plot([d.x_mm], [d.y_mm], marker="x", markersize=7,
                     color="#9c1f16" if avoid else "#9a5a00", zorder=6)
@@ -300,10 +340,11 @@ def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> by
         )
     for c in slab.cuts:
         (x1, y1), (x2, y2) = c.start_mm, c.end_mm
+        whole = c.edge_to_edge or c.through_part
         ax.plot(
             [x1, x2], [y1, y2], color="#c62828",
-            linewidth=1.3 if c.edge_to_edge else 0.9,
-            linestyle="-" if c.edge_to_edge else (0, (5, 2)), zorder=7,
+            linewidth=1.3 if whole else 0.9,
+            linestyle="-" if whole else (0, (5, 2)), zorder=7,
         )
         ax.text(x1, y1, str(c.order), fontsize=5, color="#c62828",
                 ha="left", va="bottom", zorder=8)
@@ -326,9 +367,16 @@ def slab_png_bytes(slab: SlabPlan, rules: CuttingRules, *, dpi: int = 130) -> by
         f"pieces outside the usable area {slab.pieces_outside_usable}"
         + (f"   status {slab.status}" if slab.status else "")
         + (f"   group {slab.slab_group}" if slab.slab_group else "")
-        + "   SUGGESTION - not approved"
+        + ("   SIZE NOT CONFIRMED" if slab.needs_approval else "")
+        + f"   {_status_words(draft)}"
     )
     ax.set_title(title, fontsize=9)
+    if draft:
+        ax.text(
+            (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, DRAFT_WORD,
+            ha="center", va="center", rotation=25, fontsize=90,
+            color="#c62828", alpha=0.16, fontweight="bold", zorder=9,
+        )
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight", facecolor="white")
     plt.close(fig)
@@ -343,12 +391,14 @@ def safe_name(raw: str, fallback: str = "slab") -> str:
 
 def export_files(
     plan: PlanOption, rules: CuttingRules, *, include_png: bool = True,
+    draft: bool = True,
 ) -> list[tuple[str, bytes]]:
-    """Every file of an export, as ``(name, content)`` pairs."""
+    """Every file of an export, as ``(name, content)`` pairs. Every
+    drawing says DRAFT unless ``draft`` is false."""
     files: list[tuple[str, bytes]] = [("cut_table.csv", cut_table_csv(plan))]
     for n, slab in enumerate(plan.slabs, start=1):
         stem = f"slab_{n:02d}_{safe_name(slab.slab_id)}"
-        files.append((f"{stem}.dxf", slab_dxf_bytes(slab, rules)))
+        files.append((f"{stem}.dxf", slab_dxf_bytes(slab, rules, draft=draft)))
         if include_png:
-            files.append((f"{stem}.png", slab_png_bytes(slab, rules)))
+            files.append((f"{stem}.png", slab_png_bytes(slab, rules, draft=draft)))
     return files

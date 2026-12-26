@@ -46,7 +46,7 @@ def test_plan_returns_checked_options_in_mm():
     r = client.post(URL, json=_request())
     assert r.status_code == 200, r.text
     data = r.json()
-    assert data["contract_version"] == "2"
+    assert data["contract_version"] == "3"
     assert 1 <= len(data["options"]) <= 3
     for option in data["options"]:
         assert option["check"]["passed"] is True
@@ -58,10 +58,11 @@ def test_plan_returns_checked_options_in_mm():
         assert keys == [(" ST 02 ", 1), ("ST-01", 1), ("ST-01", 2), ("ST-01", 3)]
         for cut in slab["cuts"]:
             assert len(cut["start_mm"]) == 2 and len(cut["end_mm"]) == 2
-        # The 'avoid' defect: x 2400-2600, top edge 200 mm below the top.
+        # The 'avoid' defect: its CENTRE is 2400 mm from the left and
+        # 200 mm below the top, so it spans x 2300-2500, y 1725-1875.
         defect = next(d for d in slab["defects"] if d["id"] == "d-1")
         assert (defect["x_mm"], defect["y_mm"], defect["length_mm"], defect["width_mm"]) == (
-            2400, 1650, 200, 150)
+            2300, 1725, 200, 150)
 
 
 def test_plan_reports_rules_used_unconfirmed_and_not_checked():

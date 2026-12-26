@@ -9,6 +9,7 @@ each other.
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from typing import Any, Optional, Sequence
 
@@ -26,13 +27,22 @@ from placement_engine.cutting.plan_models import (
     CutPlanDxfRequest,
     CutPlanRequest,
     CutPlanResponse,
+    MovedPiece,
     PlanOption,
     SlabPlan,
 )
 from placement_engine.cutting.plan_types import Job, piece_key
 from placement_engine.cutting.rules import CuttingRules
+from placement_engine.cutting.shapes import (
+    cover_rects,
+    footprint,
+    placed_outline,
+    polygon_of,
+)
+from placement_engine.cutting.spread import spread_for_blade
 from placement_engine.cutting.suggest import (
     PatternNotSupported,
+    _SlabGeo,
     build_slab_plan,
     option_figures,
     suggest_cut_plans,
@@ -52,6 +62,10 @@ NOTES = [
     "Blade run-out clashes are warnings (counted per slab) while the "
     "run_out_mm rule is of kind 'prefer'; set its kind to 'never_break' to "
     "make them errors.",
+    "A piece may reach up to outside_usable_free_mm past the usable "
+    "rectangle on each side without approval. Anything marked "
+    "needs_approval is offered only when it saves a slab or places a piece "
+    "that would not fit otherwise.",
     "Cut start and end points are the centre line of the blade.",
 ]
 
@@ -110,8 +124,77 @@ def plan(request: CutPlanRequest) -> CutPlanResponse:
     )
 
 
-def _parse_plan(raw: dict[str, Any]) -> PlanOption:
+def _normalise_plan(job: Job, raw: dict[str, Any]) -> dict[str, Any]:
+    """Fill in what a plan drawn by hand leaves out, from the request:
+    slab sizes, piece instance numbers, piece sizes (from the requested
+    size and the rotation), outlines and flags. Nothing that is given is
+    changed."""
     data = dict(raw)
+    slab_by_id = {s.slab_id: s for s in job.slabs}
+    by_code: dict[str, list] = {}
+    for p in job.pieces:
+        by_code.setdefault(p.code, []).append(p)
+    taken: set[str] = set()
+    slabs_in = [dict(sp) for sp in data.get("slabs") or [] if isinstance(sp, dict)]
+    for sp in slabs_in:
+        for pp in sp.get("pieces") or []:
+            if isinstance(pp, dict) and "instance" in pp and "code" in pp:
+                taken.add(piece_key(str(pp["code"]), pp["instance"]))
+    for up in data.get("unplaced") or []:
+        if isinstance(up, dict) and "instance" in up and "code" in up:
+            taken.add(piece_key(str(up["code"]), up["instance"]))
+    for sp in slabs_in:
+        spec = slab_by_id.get(sp.get("slab_id"))
+        if spec is not None:
+            sp.setdefault("length_mm", spec.length_mm)
+            sp.setdefault("width_mm", spec.width_mm)
+            for name in ("serial", "ownership", "material", "status",
+                         "slab_group", "plus_mark", "size_confirmed"):
+                sp.setdefault(name, getattr(spec, name))
+            sp.setdefault("needs_approval", not spec.size_confirmed)
+            if spec.outline:
+                sp.setdefault("stone_outline_mm", [list(pt) for pt in spec.outline])
+        pieces_out = []
+        for pp in sp.get("pieces") or []:
+            if not isinstance(pp, dict):
+                pieces_out.append(pp)
+                continue
+            pp = dict(pp)
+            code = pp.get("code")
+            if "instance" not in pp and code in by_code:
+                options = [
+                    p for p in by_code[code] if piece_key(p.code, p.instance) not in taken
+                ]
+                # A piece meant for this slab first.
+                options.sort(key=lambda p: (p.slab_id != sp.get("slab_id"), p.instance))
+                if options:
+                    pp["instance"] = options[0].instance
+                    taken.add(piece_key(code, options[0].instance))
+            want = next(
+                (p for p in by_code.get(code, []) if p.instance == pp.get("instance")),
+                None,
+            )
+            if want is not None:
+                rot = int(pp.get("rotation_deg", 0) or 0)
+                if rot in (0, 90, 180, 270):
+                    w, h = footprint(want, rot)
+                    pp.setdefault("length_mm", w)
+                    pp.setdefault("width_mm", h)
+                    if (want.outline and "outline_mm" not in pp
+                            and "x_mm" in pp and "y_mm" in pp):
+                        pp["outline_mm"] = placed_outline(
+                            want, float(pp["x_mm"]), float(pp["y_mm"]), rot,
+                        )
+                pp.setdefault("cut_whole", want.cut_whole)
+                pp.setdefault("vein_locked", want.vein_locked)
+            pieces_out.append(pp)
+        sp["pieces"] = pieces_out
+    data["slabs"] = slabs_in
+    return data
+
+
+def _parse_plan(job: Job, raw: dict[str, Any]) -> PlanOption:
+    data = _normalise_plan(job, raw)
     data.setdefault("objective", "least_waste")
     # The engine never approves a plan, and never passes an approval on.
     data["approved"] = False
@@ -121,20 +204,107 @@ def _parse_plan(raw: dict[str, Any]) -> PlanOption:
         raise CutPlanInputError(f"plan: {exc}") from exc
 
 
-def _recompute(
-    job: Job, rules: CuttingRules, option: PlanOption, force: bool,
-) -> tuple[PlanOption, bool, list[CheckIssue]]:
-    """Work out cuts, offcuts and figures from the piece positions, for
-    slabs that arrive without cuts (or for all slabs when ``force``)."""
+def _spread(
+    job: Job, rules: CuttingRules, option: PlanOption,
+) -> tuple[PlanOption, list[MovedPiece], list[CheckIssue], set[str]]:
+    """Plans drawn by hand have pieces touching. Pieces drawn 0 to one
+    blade apart share one cut: move them apart by the blade width where
+    there is room, and say how far each one moved."""
     slab_by_id = {s.slab_id: s for s in job.slabs}
     piece_by_key = {p.key: p for p in job.pieces}
-    derived = False
+    moved: list[MovedPiece] = []
+    issues: list[CheckIssue] = []
+    touched: set[str] = set()
+    slabs_out: list[SlabPlan] = []
+    for sp in option.slabs:
+        spec = slab_by_id.get(sp.slab_id)
+        if spec is None or len(sp.pieces) < 2:
+            slabs_out.append(sp)
+            continue
+        items = []
+        for pp in sp.pieces:
+            k = piece_key(pp.code, pp.instance)
+            want = piece_by_key.get(k)
+            whole = want.cut_whole if want is not None else pp.cut_whole
+            rects = [(pp.x_mm, pp.y_mm, pp.length_mm, pp.width_mm)]
+            if pp.outline_mm and not whole:
+                poly = polygon_of(pp.outline_mm)
+                if poly is not None:
+                    rects = cover_rects(poly) or rects
+            items.append((k, rects))
+        geo = _SlabGeo(spec, rules)
+        result = spread_for_blade(
+            items, rules.blade,
+            geo.stone.bounds if geo.stone is not None else geo.free_zone,
+        )
+        for group in result.no_room:
+            issues.append(CheckIssue(
+                rule="blade_gap", slab_id=sp.slab_id, pieces=group["pieces"],
+                message=(
+                    f"Slab {sp.slab_id!r}: {len(group['pieces'])} piece(s) were "
+                    "drawn closer than the blade and there is no room to move "
+                    f"them apart along the slab {group['along']}: "
+                    f"{group['needed_mm']:g} mm more is needed."
+                ),
+            ))
+        if not result.moves:
+            slabs_out.append(sp)
+            continue
+        touched.add(sp.slab_id)
+        pieces_out = []
+        for pp in sp.pieces:
+            k = piece_key(pp.code, pp.instance)
+            dx, dy = result.moves.get(k, (0.0, 0.0))
+            if not dx and not dy:
+                pieces_out.append(pp)
+                continue
+            before = pp.moved_mm or (0.0, 0.0)
+            pieces_out.append(pp.model_copy(update={
+                "x_mm": round(pp.x_mm + dx, 3), "y_mm": round(pp.y_mm + dy, 3),
+                "outline_mm": (
+                    [(round(a + dx, 3), round(b + dy, 3)) for a, b in pp.outline_mm]
+                    if pp.outline_mm else None
+                ),
+                "moved_mm": (round(before[0] + dx, 3), round(before[1] + dy, 3)),
+            }))
+            moved.append(MovedPiece(
+                slab_id=sp.slab_id, code=pp.code, instance=pp.instance,
+                dx_mm=dx, dy_mm=dy,
+            ))
+        slabs_out.append(sp.model_copy(update={"pieces": pieces_out}))
+    if not touched:
+        return option, moved, issues, touched
+    return option.model_copy(update={"slabs": slabs_out}), moved, issues, touched
+
+
+_PROBLEM_KINDS = (
+    ("closer than the blade", "blade_gap",
+     "piece side(s) have a neighbour closer than the blade width"),
+    ("run into another piece", "run_out_clear",
+     "cut(s) would run into a piece within the blade run-out"),
+    ("maximum cut length", "cut_length",
+     "cut(s) would be longer than the maximum cut length"),
+)
+
+
+def _recompute(
+    job: Job, rules: CuttingRules, option: PlanOption, force: bool,
+    touched: Sequence[str] = (),
+) -> tuple[PlanOption, set[str], list[CheckIssue]]:
+    """Work out cuts, offcuts and figures from the piece positions, for
+    slabs that arrive without cuts, slabs whose pieces were moved apart
+    for the blade, or all slabs when ``force``. A slab that cannot be cut
+    as laid out is reported ONCE per kind of problem."""
+    slab_by_id = {s.slab_id: s for s in job.slabs}
+    piece_by_key = {p.key: p for p in job.pieces}
+    derived: set[str] = set()
     issues: list[CheckIssue] = []
     slabs_out: list[SlabPlan] = []
     for sp in option.slabs:
         spec = slab_by_id.get(sp.slab_id)
         known = all(piece_key(p.code, p.instance) in piece_by_key for p in sp.pieces)
-        if spec is None or not known or not sp.pieces or not (force or not sp.cuts):
+        wanted = force or not sp.cuts or sp.slab_id in touched
+        if spec is None or not known or not sp.pieces or not wanted:
             slabs_out.append(sp)
             continue
         placed = [
@@ -142,61 +312,112 @@ def _recompute(
              p.x_mm, p.y_mm, p.length_mm, p.width_mm, p.rotation_deg)
             for p in sp.pieces
         ]
-        rebuilt, problems = build_slab_plan(spec, placed, rules, POLICY_THROUGH)
-        derived = True
-        if rebuilt is None:
-            issues.extend(
-                CheckIssue(
-                    rule="run_out_clear", slab_id=sp.slab_id,
-                    pieces=[piece_key(p.code, p.instance) for p in sp.pieces],
-                    message=f"Slab {sp.slab_id!r} cannot be cut as laid out: {msg}.",
-                )
-                for msg in problems
-            )
-            slabs_out.append(sp.model_copy(update={"cuts": [], "offcuts": []}))
-        else:
-            slabs_out.append(rebuilt)
+        moves = {
+            piece_key(p.code, p.instance): p.moved_mm for p in sp.pieces if p.moved_mm
+        }
+        rebuilt, problems = build_slab_plan(
+            spec, placed, rules, POLICY_THROUGH, moves=moves, allow_partial=True,
+        )
+        derived.add(sp.slab_id)
+        for needle, rule, words in _PROBLEM_KINDS:
+            hits = [msg for msg in problems if needle in msg]
+            if not hits:
+                continue
+            names: list[str] = []
+            for msg in hits:
+                m = re.search(r"piece (.+?) (?:has a neighbour|would run|needs a)", msg)
+                if m and m.group(1) not in names:
+                    names.append(m.group(1))
+            issues.append(CheckIssue(
+                rule=rule, slab_id=sp.slab_id, pieces=names,
+                message=(
+                    f"Slab {sp.slab_id!r} cannot be fully cut as laid out: "
+                    f"{len(hits)} {words}."
+                ),
+            ))
+        slabs_out.append(rebuilt)
     if not derived:
-        return option, False, issues
+        return option, derived, issues
     used = {s.slab_id for s in slabs_out}
     figures = option_figures(slabs_out, len(option.unplaced))
     return option.model_copy(update={
         "slabs": slabs_out,
         "figures": figures,
         "stays_inside_usable": figures.pieces_outside_usable == 0,
+        "needs_approval": (
+            figures.pieces_needing_approval > 0 or figures.slabs_needing_approval > 0
+        ),
         "unused_slab_ids": [s.slab_id for s in job.slabs if s.slab_id not in used],
-    }), True, issues
+    }), derived, issues
 
 
 def _checked(
     job: Job, rules: CuttingRules, raw_plan: dict[str, Any], recompute: bool,
-) -> tuple[PlanOption, bool]:
-    option = _parse_plan(raw_plan)
-    option, derived, issues = _recompute(job, rules, option, recompute)
+    spread: bool = True,
+) -> tuple[PlanOption, bool, list[MovedPiece]]:
+    option = _parse_plan(job, raw_plan)
+    moved: list[MovedPiece] = []
+    issues: list[CheckIssue] = []
+    touched: set[str] = set()
+    if spread:
+        option, moved, issues, touched = _spread(job, rules, option)
+    option, derived, cut_issues = _recompute(job, rules, option, recompute, touched)
     report = checker.check_plan(
         job.slabs, job.pieces, rules, option, pattern=job.pattern,
     )
-    if issues:
-        report = report.model_copy(update={
-            "passed": False, "errors": issues + report.errors,
-        })
-    return option.model_copy(update={"check": report}), derived
+    # Report one problem once, not hundreds of times.
+    #  * Where the engine worked out the cuts itself and pieces overlap or
+    #    are closer than the blade, "this side has no cut" is only the
+    #    same problem again: there is nowhere to put that cut.
+    causes = {
+        e.slab_id for e in report.errors if e.rule in ("no_overlap", "blade_gap")
+    } | {i.slab_id for i in issues}
+    errors = [
+        e for e in report.errors
+        if not (e.rule == "cuts_cover_pieces" and e.slab_id in derived
+                and e.slab_id in causes)
+    ]
+    #  * What the cut list could not do is said once, and only when the
+    #    independent check has not already said it for that slab.
+    seen = {(e.rule, e.slab_id) for e in errors} | {
+        ("blade_gap", i.slab_id) for i in issues
+    }
+    extra = issues + [i for i in cut_issues if (i.rule, i.slab_id) not in seen]
+    report = report.model_copy(update={
+        "passed": not (extra or errors), "errors": extra + errors,
+    })
+    #  * Findings of one kind on one slab become one line.
+    report = checker.condense(report)
+    return option.model_copy(update={"check": report}), bool(derived), moved
 
 
 def check(request: CutPlanCheckRequest) -> CutPlanCheckResponse:
     rules = _rules(request.rules)
     job = _job(request.slabs, request.pieces, rules, request.pattern)
-    option, derived = _checked(job, rules, request.plan, request.recompute_cuts)
+    option, derived, moved = _checked(
+        job, rules, request.plan, request.recompute_cuts, request.spread_for_blade,
+    )
+    warnings = list(job.warnings)
+    if moved:
+        slabs = sorted({m.slab_id for m in moved})
+        far = max(max(abs(m.dx_mm), abs(m.dy_mm)) for m in moved)
+        warnings.append(
+            f"{len(moved)} piece(s) on {len(slabs)} slab(s) were drawn closer "
+            "than the blade. They share a cut, so they were moved apart by "
+            f"the blade width ({rules.blade:g} mm); the furthest by {far:g} mm. "
+            "See moved_pieces."
+        )
     return CutPlanCheckResponse(
         engine_version=ENGINE_VERSION,
         approved=False,
         check=option.check,
         plan=option,
         cuts_were_derived=derived,
+        moved_pieces=moved,
         rules_used=rules,
         unconfirmed_rules=rules.unconfirmed(),
         rules_not_checked=rules.not_checked(),
-        warnings=job.warnings,
+        warnings=warnings,
     )
 
 
@@ -217,11 +438,14 @@ def refusal_message(report: CheckReport) -> str:
 def export_zip(request: CutPlanDxfRequest) -> tuple[str, bytes, PlanOption]:
     """Build the export ZIP: one DXF per slab, ``cut_table.csv`` and
     (optionally) one PNG preview per slab. Refuses unless the plan passes
-    the independent check."""
+    the independent check. Unless the request says the designer has
+    approved the plan, every drawing says DRAFT."""
     rules = _rules(request.rules)
     job = _job(request.slabs, request.pieces, rules, request.pattern)
     if request.plan is not None:
-        option, _ = _checked(job, rules, request.plan, False)
+        option, _, _ = _checked(
+            job, rules, request.plan, False, request.spread_for_blade,
+        )
     else:
         wanted = request.objective
         options = suggest_cut_plans(
@@ -241,7 +465,10 @@ def export_zip(request: CutPlanDxfRequest) -> tuple[str, bytes, PlanOption]:
         )
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for name, content in export_files(option, rules, include_png=request.include_png):
+        for name, content in export_files(
+            option, rules, include_png=request.include_png,
+            draft=not request.approved,
+        ):
             zf.writestr(name, content)
     stem = safe_name(request.project_name, fallback="cut_plan")
     return f"{stem}_cut_plan.zip", buf.getvalue(), option

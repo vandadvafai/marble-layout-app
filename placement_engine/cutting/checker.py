@@ -11,23 +11,30 @@ the designer has edited by hand.
 Checks:
 
 * every piece is placed exactly once or reported as not placed;
-* a slab is only used when it is cleared for cutting;
+* a slab is only used when it is cleared for cutting; a slab whose size
+  is not confirmed is marked as needing approval;
 * a piece pinned to a slab is on that slab, a piece that needs a slab
   group is on a slab of that group, a vein-locked piece has not moved;
 * piece sizes are unchanged (compared with the cutting tolerance; only a
   permitted 90-degree turn);
 * no piece leaves the real stone outline (when one is known);
 * a piece past the usable rectangle is a WARNING with the distance in
-  mm, and must be marked as needing approval when it does;
+  mm; within the free allowance it needs no approval, further out it
+  must be marked as needing approval;
 * no two pieces overlap — measured on their real outlines — and
   neighbours are at least one blade apart;
 * no piece lies over a defect that must be avoided (blue, or marked
-  "avoid"); a piece over a repairable defect (resin) is a warning;
+  "avoid"); a piece over a repairable defect (resin) is a warning; a
+  piece over a defect marked "ask" must be marked as needing approval.
+  Defects are boxes, polygons or points;
 * every side of a sawn piece that is not on the slab edge has a cut
   along it, and no cut goes through a piece;
 * THE COLLISION RULE — the strip one blade wide and ``run_out`` long
   beyond each end of every cut touches no piece. Warning or error
-  according to the rule's kind; the clashes are counted per slab;
+  according to the rule's kind; the clashes are counted per slab. When
+  the factory moves pieces between cuts, the cuts are walked in order:
+  a cut that runs right through the part it lies in separates that
+  part, and has no run-out to check;
 * cuts marked edge-to-edge really run from edge to edge;
 * offcuts are real leftover stone and are classified correctly;
 * the reported figures match the geometry, and nothing is "approved".
@@ -56,6 +63,7 @@ TOL = 0.01  # mm
 CHECKS = (
     "every_piece_once",
     "slab_status",
+    "slab_size",
     "slab_assignment",
     "slab_group",
     "pattern",
@@ -63,6 +71,7 @@ CHECKS = (
     "sizes_unchanged",
     "on_stone",
     "outside_usable",
+    "needs_approval",
     "no_overlap",
     "blade_gap",
     "avoid_defects",
@@ -177,6 +186,12 @@ class _Shape:
             return self.shrunk.intersects(other.geom)
         return other.shrunk.intersects(self.geom)
 
+    def hits_geom(self, other) -> bool:
+        """Lies over a polygon by more than a hairline."""
+        if not self.shrunk.intersects(other):
+            return False
+        return self.geom.intersection(other).area > 1e-3
+
     def covers_point(self, x: float, y: float) -> bool:
         if self.poly is None:
             return (self.box[0] + TOL < x < self.box[2] - TOL
@@ -240,10 +255,30 @@ class _CutGeom:
             self.along_min, self.along_max = frame[0], frame[2]
         self.starts_on_edge = self.a0 <= self.along_min + TOL
         self.ends_on_edge = self.a1 >= self.along_max - TOL
+        # Until the cuts are walked (pieces moved between cuts), the only
+        # stone a cut can end on the edge of is the slab itself.
+        self.free_start = self.starts_on_edge
+        self.free_end = self.ends_on_edge
+        self.part: Optional[Box] = None
+        self.through = False
 
     @property
     def edge_to_edge(self) -> bool:
+        """The line runs from slab edge to slab edge."""
         return self.starts_on_edge and self.ends_on_edge
+
+    @property
+    def stops_inside(self) -> bool:
+        return not (self.edge_to_edge or self.through)
+
+    def _in_part(self, strip: Box) -> Optional[Box]:
+        if self.part is None:
+            return strip
+        x0, y0 = max(strip[0], self.part[0]), max(strip[1], self.part[1])
+        x1, y1 = min(strip[2], self.part[2]), min(strip[3], self.part[3])
+        if x1 - x0 <= TOL or y1 - y0 <= TOL:
+            return None
+        return (x0, y0, x1, y1)
 
     def band_box(self, a0: float, a1: float) -> Box:
         if self.horizontal:
@@ -255,15 +290,86 @@ class _CutGeom:
 
     def run_out_strips(self, run_out: float) -> list[tuple[str, Box, float]]:
         """``(which end, strip, end position)`` for each end that is not
-        on the slab edge."""
+        on the edge of the stone being cut. Stone that earlier cuts
+        separated and moved away is not in the way."""
         out: list[tuple[str, Box, float]] = []
         if run_out <= 0:
             return out
-        if not self.starts_on_edge:
-            out.append(("start", self.band_box(self.a0 - run_out, self.a0), self.a0))
-        if not self.ends_on_edge:
-            out.append(("end", self.band_box(self.a1, self.a1 + run_out), self.a1))
+        if not self.free_start:
+            strip = self._in_part(self.band_box(self.a0 - run_out, self.a0))
+            if strip is not None:
+                out.append(("start", strip, self.a0))
+        if not self.free_end:
+            strip = self._in_part(self.band_box(self.a1, self.a1 + run_out))
+            if strip is not None:
+                out.append(("end", strip, self.a1))
         return out
+
+
+def walk_cuts(cuts: Sequence[_CutGeom], frame: Box) -> None:
+    """For a factory that moves pieces between cuts: go through the cuts
+    in cutting order and work out which part of the slab each one lies
+    in. A cut that runs right through its part splits it in two; the two
+    halves are moved apart, so later cuts only meet the stone of their
+    own part. A cut that stopped inside its part finishes the split later,
+    once another cut has freed the stone it stopped in."""
+    parts: list[Box] = [frame]
+    waiting: list[_CutGeom] = []   # cuts that stopped inside their part
+
+    def spans(g: _CutGeom, part: Box) -> bool:
+        lo, hi = (part[0], part[2]) if g.horizontal else (part[1], part[3])
+        blo, bhi = (part[1], part[3]) if g.horizontal else (part[0], part[2])
+        return (g.a0 <= lo + TOL and g.a1 >= hi - TOL
+                and g.band_lo >= blo - TOL and g.band_hi <= bhi + TOL)
+
+    def split(g: _CutGeom, part: Box) -> None:
+        parts.remove(part)
+        if g.horizontal:
+            halves = [(part[0], part[1], part[2], g.band_lo),
+                      (part[0], g.band_hi, part[2], part[3])]
+        else:
+            halves = [(part[0], part[1], g.band_lo, part[3]),
+                      (g.band_hi, part[1], part[2], part[3])]
+        halves = [h for h in halves if h[2] - h[0] > TOL and h[3] - h[1] > TOL]
+        parts.extend(halves)
+        # An earlier cut that stopped short may now reach right across.
+        for half in halves:
+            for old in list(waiting):
+                if half in parts and spans(old, half):
+                    waiting.remove(old)
+                    split(old, half)
+                    break
+
+    for g in sorted((c for c in cuts if c.valid), key=lambda c: c.cut.order):
+        kerf = g.kerf()
+        home = next((
+            part for part in parts
+            if kerf[0] >= part[0] - TOL and kerf[1] >= part[1] - TOL
+            and kerf[2] <= part[2] + TOL and kerf[3] <= part[3] + TOL
+        ), None)
+        if home is None:
+            mx, my = (kerf[0] + kerf[2]) / 2.0, (kerf[1] + kerf[3]) / 2.0
+            home = next((
+                part for part in parts
+                if part[0] - TOL <= mx <= part[2] + TOL
+                and part[1] - TOL <= my <= part[3] + TOL
+            ), None)
+        if home is None:
+            continue
+        g.part = home
+        lo, hi = (home[0], home[2]) if g.horizontal else (home[1], home[3])
+        g.free_start = g.a0 <= lo + TOL
+        g.free_end = g.a1 >= hi - TOL
+        if g.free_start and g.free_end:
+            g.through = True
+            split(g, home)
+        else:
+            waiting.append(g)
+
+
+# ---------------------------------------------------------------------------
+# The collision rule
+# ---------------------------------------------------------------------------
 
 
 def check_run_out(
@@ -278,25 +384,25 @@ def check_run_out(
     The blade runs ``run_out`` mm past the end of a cut. That strip, one
     blade wide, may cross waste, another cut line or the slab edge, but
     must not touch any piece. A cut that stops at an earlier cut line is
-    no exception: the piece on the other side is still in the way —
-    unless the factory moves pieces between cuts
-    (``pieces_can_be_moved_between_cuts``) and the earlier cut ran from
-    edge to edge.
+    no exception: the piece on the other side is still in the way.
+
+    When the factory moves pieces between cuts
+    (``pieces_can_be_moved_between_cuts``) the caller has walked the cuts
+    first (:func:`walk_cuts`): a cut that runs right through its part has
+    no run-out, and stone that was separated and moved away is not in the
+    way.
 
     A clash is an error when the rule's kind is ``never_break`` and a
     warning otherwise. Either way each one is reported with its slab and
     pieces, and counted.
     """
     run_out = rules.run_out_mm.value
-    may_move = rules.pieces_can_be_moved_between_cuts.value
     hard = rules.run_out_mm.kind == "never_break"
     clashes = 0
     for g in cuts:
         if not g.valid:
             continue
-        for which, strip, end_pos in g.run_out_strips(run_out):
-            if may_move and _ends_at_earlier_full_cut(g, end_pos, cuts):
-                continue
+        for which, strip, _end_pos in g.run_out_strips(run_out):
             hit = [s.label for s in shapes if s.hits_box(strip)]
             if hit:
                 clashes += 1
@@ -313,18 +419,6 @@ def check_run_out(
                     slab_id, hit,
                 )
     return clashes
-
-
-def _ends_at_earlier_full_cut(
-    g: _CutGeom, end_pos: float, cuts: Sequence[_CutGeom],
-) -> bool:
-    for other in cuts:
-        if (not other.valid or other.horizontal == g.horizontal
-                or other.cut.order >= g.cut.order or not other.edge_to_edge):
-            continue
-        if other.band_lo - TOL <= end_pos <= other.band_hi + TOL:
-            return True
-    return False
 
 
 # ---------------------------------------------------------------------------
@@ -371,7 +465,10 @@ def check_plan(
         if k not in seen:
             report.error("every_piece_once", f"Piece {k} is neither placed nor reported as not placed.", None, [k])
 
-    totals = {"cuts": 0, "shared": 0, "stops": 0, "clashes": 0, "outside": 0, "approval": 0}
+    totals = {
+        "cuts": 0, "shared": 0, "stops": 0, "clashes": 0, "outside": 0,
+        "approval": 0, "slab_approval": 0,
+    }
     slab_ids_seen: set[str] = set()
     for sp in plan.slabs:
         spec = slab_by_id.get(sp.slab_id)
@@ -420,6 +517,7 @@ def check_plan(
         ("run_out_clashes", fig.run_out_clashes, totals["clashes"]),
         ("pieces_outside_usable", fig.pieces_outside_usable, totals["outside"]),
         ("pieces_needing_approval", fig.pieces_needing_approval, totals["approval"]),
+        ("slabs_needing_approval", fig.slabs_needing_approval, totals["slab_approval"]),
     ):
         if claimed != real:
             report.error("figures", f"Figure {name} says {claimed} but the plan has {real}.")
@@ -428,6 +526,16 @@ def check_plan(
             "figures",
             f"The plan says it {'stays' if plan.stays_inside_usable else 'does not stay'} "
             f"inside the usable area, but {totals['outside']} piece(s) reach past it.",
+        )
+
+    real_need = totals["approval"] > 0 or totals["slab_approval"] > 0
+    if plan.needs_approval != real_need:
+        report.error(
+            "needs_approval",
+            "The plan says it "
+            + ("needs approval" if plan.needs_approval else "needs no approval")
+            + f", but {totals['approval']} piece(s) and {totals['slab_approval']} "
+            "slab(s) in it need approval.",
         )
 
     not_checked = rules.not_checked() + [
@@ -444,7 +552,111 @@ def check_plan(
         warnings=report.warnings,
         checks_run=list(CHECKS),
         not_checked=not_checked,
+        summary=summary_lines(report.errors, report.warnings),
     )
+
+
+# Plain words for each kind of finding, for the short summary.
+RULE_WORDS = {
+    "every_piece_once": "piece(s) missing, doubled or unexplained",
+    "slab_status": "slab(s) not cleared, or cracked",
+    "slab_size": "slab(s) whose size is not confirmed",
+    "slab_assignment": "piece(s) on the wrong slab",
+    "slab_group": "piece(s) on a slab of the wrong group",
+    "pattern": "piece(s) that break the pattern",
+    "vein_locked": "vein-locked piece(s) that moved",
+    "sizes_unchanged": "piece(s) whose size or shape differs from the request",
+    "on_stone": "piece(s) that leave the stone",
+    "outside_usable": "piece(s) past the usable area",
+    "needs_approval": "wrong approval mark(s)",
+    "no_overlap": "pair(s) of pieces that overlap",
+    "blade_gap": "pair(s) of pieces closer than the blade",
+    "avoid_defects": "piece(s) lying over a defect",
+    "cuts_cover_pieces": "piece side(s) without a cut",
+    "cuts_clear_of_pieces": "cut(s) that go through a piece",
+    "run_out_clear": "cut end(s) whose blade run-out reaches a piece",
+    "edge_to_edge_claims": "cut(s) described wrongly",
+    "offcuts": "offcut problem(s)",
+    "figures": "figure(s) that do not match the plan",
+    "approved": "plan marked approved",
+    "min_piece_side": "piece(s) under the minimum side",
+    "min_piece_width": "piece(s) under the minimum width for the material",
+    "long_narrow_piece": "long narrow piece(s) that may break",
+    "cut_length": "cut(s) longer than the maximum",
+}
+
+
+def summary_lines(
+    errors: Sequence[CheckIssue], warnings: Sequence[CheckIssue],
+) -> list[str]:
+    """The short list: one line per kind of finding."""
+    lines: list[str] = []
+    for kind, issues in (("ERROR", errors), ("warning", warnings)):
+        groups: dict[str, list[CheckIssue]] = {}
+        for issue in issues:
+            groups.setdefault(issue.rule, []).append(issue)
+        for rule, items in groups.items():
+            total = sum(_count_of(i) for i in items)
+            slabs = sorted({i.slab_id for i in items if i.slab_id})
+            where = ""
+            if slabs:
+                shown = ", ".join(slabs[:12]) + (" ..." if len(slabs) > 12 else "")
+                where = f" on {len(slabs)} slab(s): {shown}"
+            lines.append(
+                f"{kind}: {total} x {RULE_WORDS.get(rule, rule)}{where}."
+            )
+    return lines
+
+
+_MORE = " more of this kind on this slab)"
+
+
+def _count_of(issue: CheckIssue) -> int:
+    """How many findings one (possibly condensed) line stands for."""
+    if issue.message.endswith(_MORE):
+        try:
+            return 1 + int(issue.message.rsplit("(+", 1)[1].split(" ", 1)[0])
+        except (IndexError, ValueError):
+            return 1
+    return 1
+
+
+def condense(report: CheckReport) -> CheckReport:
+    """Report one problem once: findings of the same kind on the same
+    slab become one line, with the number of findings and every piece
+    involved. Used for plans drawn by hand, where one cause (pieces drawn
+    touching, say) would otherwise fill hundreds of lines."""
+
+    def fold(issues: Sequence[CheckIssue]) -> list[CheckIssue]:
+        order: list[tuple[str, Optional[str]]] = []
+        groups: dict[tuple[str, Optional[str]], list[CheckIssue]] = {}
+        for issue in issues:
+            key = (issue.rule, issue.slab_id)
+            if key not in groups:
+                order.append(key)
+            groups.setdefault(key, []).append(issue)
+        out: list[CheckIssue] = []
+        for key in order:
+            items = groups[key]
+            if len(items) == 1 or key[1] is None:
+                out.extend(items)
+                continue
+            pieces: list[str] = []
+            for issue in items:
+                for k in issue.pieces:
+                    if k not in pieces:
+                        pieces.append(k)
+            out.append(CheckIssue(
+                rule=key[0], slab_id=key[1], pieces=pieces,
+                message=f"{items[0].message} (+{len(items) - 1}{_MORE}",
+            ))
+        return out
+
+    errors, warnings = fold(report.errors), fold(report.warnings)
+    return report.model_copy(update={
+        "errors": errors, "warnings": warnings,
+        "summary": summary_lines(errors, warnings),
+    })
 
 
 def _check_slab(
@@ -460,8 +672,12 @@ def _check_slab(
     blade = rules.blade_width_mm.value
     trim = rules.edge_trim_mm.value
     tol = rules.cutting_tolerance_mm.value
-    allow = rules.outside_usable_no_approval_mm.value
     max_out = rules.max_outside_usable_mm
+    # Past the usable rectangle by no more than this, on each side,
+    # needs no approval.
+    allow = rules.outside_usable_free_mm.value
+    if max_out.value is not None:
+        allow = min(allow, max_out.value)
     usable: Box = (trim, trim, length - trim, width - trim)
     stone = _poly(spec.outline)
     if spec.outline and stone is None:
@@ -480,6 +696,25 @@ def _check_slab(
     outside_n = 0
     approval_n = 0
 
+    slab_needs = bool(sp.pieces) and not spec.size_confirmed
+    if slab_needs:
+        report.warn(
+            "slab_size",
+            f"Slab {sid!r}: its size is not confirmed. Measure it before "
+            "cutting; the plan for this slab needs approval.", sid,
+        )
+    if sp.needs_approval != (not spec.size_confirmed):
+        report.error(
+            "slab_size",
+            f"Slab {sid!r} "
+            + ("has an unconfirmed size and must be marked as needing approval."
+               if not spec.size_confirmed else
+               "is marked as needing approval but its size is confirmed."),
+            sid,
+        )
+    if sp.size_confirmed != spec.size_confirmed:
+        report.error("slab_size", f"Slab {sid!r}: size_confirmed does not match the request.", sid)
+
     for pp in sp.pieces:
         k = piece_key(pp.code, pp.instance)
         want = piece_by_key.get(k)
@@ -494,7 +729,7 @@ def _check_slab(
         shapes.append(shape)
         used_mm2 += _shoelace(pp.outline_mm) if pp.outline_mm else pp.length_mm * pp.width_mm
         if want is not None:
-            _check_piece(spec, pp, k, want, rules, pattern, report)
+            _check_piece(spec, pp, k, want, rules, pattern, report, len(sp.pieces))
 
         # -- on the stone, and inside the usable rectangle -------------------
         b = shape.box
@@ -511,11 +746,9 @@ def _check_slab(
                     sid, [k],
                 )
         is_outside = out > tol + TOL
-        needs = is_outside and (stone is None or out > allow + TOL)
+        beyond_free = out > max(allow, tol) + TOL
         if is_outside:
             outside_n += 1
-            if needs:
-                approval_n += 1
             if max_out.value is not None and out > max_out.value + tol:
                 report.by_kind(
                     max_out.kind, "outside_usable",
@@ -524,18 +757,21 @@ def _check_slab(
                     sid, [k],
                 )
             elif not off_stone:
-                if stone is None:
+                if not beyond_free:
+                    tail = (
+                        f"within the {allow:g} mm allowance, so no approval is "
+                        "needed."
+                        + (" It stays on the stone." if stone is not None else
+                           " (The stone outline was not sent: the stone is "
+                           "taken to reach that far.)")
+                    )
+                elif stone is None:
                     tail = (
                         "needs approval. The stone outline was not sent, so "
                         "it is not known whether the piece is on the stone."
                     )
-                elif needs:
-                    tail = "it stays on the stone, but needs approval."
                 else:
-                    tail = (
-                        f"it stays on the stone and is within the {allow:g} mm "
-                        "allowance, so no approval is needed."
-                    )
+                    tail = "it stays on the stone, but needs approval."
                 report.warn(
                     "outside_usable",
                     f"Piece {k} reaches {out:.1f} mm past the usable area of "
@@ -549,24 +785,24 @@ def _check_slab(
                 f"Piece {k} says it reaches {pp.outside_usable_mm:g} mm past "
                 f"the usable area; measured {out:.1f} mm.", sid, [k],
             )
-        if pp.needs_approval != needs:
-            report.error(
-                "outside_usable",
-                f"Piece {k} on slab {sid!r} "
-                + ("reaches past the usable area and must be marked as needing approval."
-                   if needs else "is marked as needing approval but does not need it."),
-                sid, [k],
-            )
 
         # -- defects ----------------------------------------------------------
+        asked = False
         for d in spec.defects:
-            if d.size_known:
-                hit = shape.hits_box(_box(d.x, d.y, d.w, d.h))
-            else:
+            if not d.size_known:
                 hit = shape.covers_point(d.x, d.y)
+            elif d.polygon:
+                area = _poly(d.polygon)
+                hit = area is not None and shape.hits_geom(area)
+            else:
+                hit = shape.hits_box(_box(d.x, d.y, d.w, d.h))
             if not hit:
                 continue
             what = d.type.strip() or f"marked {d.action!r}"
+            unknown = (
+                "" if d.size_known else
+                " The size of the damage is not known - please measure it."
+            )
             if d.action == "avoid":
                 report.error(
                     "avoid_defects",
@@ -574,16 +810,37 @@ def _check_slab(
                     f"{d.defect_id!r} ({what}), which must be avoided.",
                     sid, [k],
                 )
+            elif d.action == "ask":
+                asked = True
+                report.warn(
+                    "avoid_defects",
+                    f"Piece {k} on slab {sid!r} lies over defect "
+                    f"{d.defect_id!r} ({what}), which is to be kept clear "
+                    f"where possible: the piece needs approval.{unknown}",
+                    sid, [k],
+                )
             else:
                 report.warn(
                     "avoid_defects",
                     f"Piece {k} on slab {sid!r} lies over defect "
                     f"{d.defect_id!r} ({what}): allowed, to be repaired or "
-                    "accepted."
-                    + ("" if d.size_known else
-                       " The size of the damage is not known - please measure it."),
+                    f"accepted.{unknown}",
                     sid, [k],
                 )
+
+        needs = beyond_free or asked
+        if needs:
+            approval_n += 1
+        if pp.needs_approval != needs:
+            report.error(
+                "needs_approval",
+                f"Piece {k} on slab {sid!r} "
+                + (("reaches past the free allowance" if beyond_free else
+                    "lies over a defect marked 'ask'")
+                   + " and must be marked as needing approval."
+                   if needs else "is marked as needing approval but does not need it."),
+                sid, [k],
+            )
 
     # -- overlaps and the blade gap -----------------------------------------
     for i in range(len(shapes)):
@@ -615,6 +872,8 @@ def _check_slab(
 
     # -- cuts ----------------------------------------------------------------
     geoms = [_CutGeom(c, frame) for c in sp.cuts]
+    if rules.pieces_can_be_moved_between_cuts.value:
+        walk_cuts(geoms, frame)
     sawn = [s for s in shapes if s.sawn]
     max_len = rules.max_cut_length_mm
     shared_real = 0
@@ -646,13 +905,22 @@ def _check_slab(
                 f"{'edge to edge' if c.edge_to_edge else 'stopping inside the slab'} "
                 "but the line says otherwise.", sid,
             )
-        if c.stops_inside_slab == g.edge_to_edge:
+        # (A cut from slab edge to slab edge runs through its part by
+        # definition; the mark only matters for the others.)
+        if not g.edge_to_edge and c.through_part != g.through:
+            report.error(
+                "edge_to_edge_claims",
+                f"Cut {c.order} on slab {sid!r} is marked "
+                f"{'as running' if c.through_part else 'as not running'} right "
+                "through its part, but the cuts before it say otherwise.", sid,
+            )
+        if c.stops_inside_slab != g.stops_inside:
             report.error(
                 "edge_to_edge_claims",
                 f"Cut {c.order} on slab {sid!r}: 'stops inside the slab' does "
                 "not match the line.", sid,
             )
-        if not g.edge_to_edge:
+        if g.stops_inside:
             stops_real += 1
         served = _pieces_along(g, sawn)
         is_shared = len(served) >= 2
@@ -701,6 +969,7 @@ def _check_slab(
     return {
         "cuts": len(geoms), "shared": shared_real, "stops": stops_real,
         "clashes": clashes, "outside": outside_n, "approval": approval_n,
+        "slab_approval": 1 if slab_needs else 0,
     }
 
 
@@ -718,10 +987,21 @@ def _turned(px: float, py: float, length: float, width: float, rot: int) -> tupl
 
 def _check_piece(
     spec: SlabSpec, pp: PlacedPiece, k: str, want: PieceSpec,
-    rules: CuttingRules, pattern: str, report: _Report,
+    rules: CuttingRules, pattern: str, report: _Report, on_slab: int = 1,
 ) -> None:
     sid = spec.slab_id
     tol = rules.cutting_tolerance_mm.value
+    # A piece drawn touching its neighbour is moved apart by the blade.
+    # In a row of n pieces the last one moves by at most (n - 1) blades.
+    mdx, mdy = pp.moved_mm or (0.0, 0.0)
+    most = rules.blade_width_mm.value * max(on_slab - 1, 0) + 0.05
+    if abs(mdx) > most or abs(mdy) > most:
+        report.error(
+            "vein_locked" if want.vein_locked else "sizes_unchanged",
+            f"Piece {k} is said to have moved ({mdx:g}, {mdy:g}) mm to make "
+            f"room for the blade; with {on_slab} piece(s) on the slab that "
+            f"can be at most {most:.1f} mm.", sid, [k],
+        )
     if want.slab_id is not None and want.slab_id != sid:
         report.error(
             "slab_assignment",
@@ -741,15 +1021,17 @@ def _check_piece(
             f"slab {sid!r} is group {spec.slab_group!r}.", sid, [k],
         )
     if want.vein_locked and (
-        abs(pp.x_mm - (want.locked_x or 0.0)) > 0.05
-        or abs(pp.y_mm - (want.locked_y or 0.0)) > 0.05
+        abs(pp.x_mm - mdx - (want.locked_x or 0.0)) > 0.05
+        or abs(pp.y_mm - mdy - (want.locked_y or 0.0)) > 0.05
         or pp.rotation_deg != want.locked_rotation
     ):
         report.error(
             "vein_locked",
             f"Piece {k} is vein-locked at ({want.locked_x:g}, {want.locked_y:g}) "
             f"mm, {want.locked_rotation} degrees, but the plan has it at "
-            f"({pp.x_mm:g}, {pp.y_mm:g}) mm, {pp.rotation_deg} degrees.",
+            f"({pp.x_mm:g}, {pp.y_mm:g}) mm, {pp.rotation_deg} degrees"
+            + (f" (after a move of ({mdx:g}, {mdy:g}) mm for the blade)"
+               if pp.moved_mm else "") + ".",
             sid, [k],
         )
 

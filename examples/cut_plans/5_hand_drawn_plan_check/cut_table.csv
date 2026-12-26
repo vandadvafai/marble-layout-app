@@ -1,0 +1,11 @@
+﻿slab_id,serial,code,instance,length_mm,width_mm,x_mm,y_mm,rotation_deg,shape,flags,outside_usable_mm,needs_approval,vein_locked
+os-slab-5001,DEMO-0005-01,W-51,1,1000.0,500.0,0.0,0.0,0,rectangle,,0.0,,
+os-slab-5001,DEMO-0005-01,W-51,2,1000.0,500.0,1003.5,0.0,0,rectangle,,0.0,,
+os-slab-5001,DEMO-0005-01,W-51,3,1000.0,500.0,2007.0,0.0,0,rectangle,outside_usable,7.0,,
+os-slab-5001,DEMO-0005-01,W-51,4,1000.0,500.0,0.0,503.5,0,rectangle,,0.0,,
+os-slab-5001,DEMO-0005-01,W-51,5,1000.0,500.0,1003.5,503.5,0,rectangle,,0.0,,
+os-slab-5001,DEMO-0005-01,W-51,6,1000.0,500.0,2007.0,503.5,0,rectangle,outside_usable,7.0,,
+os-slab-5002,DEMO-0005-02,N-52,1,1400.0,900.0,0.0,0.0,0,rectangle,,0.0,,
+os-slab-5002,DEMO-0005-02,N-52,2,1400.0,900.0,1403.5,0.0,0,rectangle,,0.0,,
+os-slab-5002,DEMO-0005-02,N-52,3,1400.0,900.0,0.0,903.5,0,rectangle,,0.0,,
+os-slab-5002,DEMO-0005-02,N-52,4,1400.0,900.0,1403.5,903.5,0,rectangle,,0.0,,

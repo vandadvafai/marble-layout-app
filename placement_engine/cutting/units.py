@@ -3,10 +3,11 @@
 OS side (input):
   * slab and piece sizes in centimetres;
   * defect ``x`` / ``y`` are fractions 0-1 of the slab length / width,
-    measured from the slab's TOP LEFT corner. With a size they give the
-    top-left corner of the defect box (``length_cm`` runs to the right,
-    ``width_cm`` runs downwards); without a size they give the point the
-    sticker marks;
+    measured from the slab's TOP LEFT corner: the CENTRE of the mark.
+    With a size the defect is a box centred there (``length_cm`` along
+    the slab length, ``width_cm`` along the slab width); without a size
+    it is the point the sticker marks. A defect ``polygon`` uses the
+    same fractions;
   * a piece outline is in cm from the piece's own TOP LEFT corner,
     ``y`` pointing down;
   * anything named ``*_mm`` is ALREADY in engine units: the slab's
@@ -51,18 +52,22 @@ def flip_y_mm(y_from_top_mm: float, height_mm: float, box_height_mm: float = 0.0
 
 
 def defect_action(defect: DefectIn) -> tuple[str, Optional[str]]:
-    """What a defect means for planning: ``("avoid" | "show", warning)``.
+    """What a defect means for planning: ``("avoid" | "show" | "ask",
+    warning)``.
 
     Blue is broken stone and is ALWAYS avoided. Resin can be repaired, so
     a piece may lie over it (with a warning) unless the request says
-    avoid. Any other type follows its ``action``; with none it is avoided.
+    otherwise. Any other type follows its ``action``; with none it is
+    avoided. "ask" = keep off it if possible, otherwise use it and ask
+    for approval.
     """
     kind = defect.type.strip().lower()
     if kind == DEFECT_BLUE:
-        if defect.action == "show":
+        if defect.action in ("show", "ask"):
             return "avoid", (
                 f"Defect {defect.id!r} is blue (broken, cannot be fixed): "
-                "its action 'show' was ignored and no piece is placed over it."
+                f"its action {defect.action!r} was ignored and no piece is "
+                "placed over it."
             )
         return "avoid", None
     if kind == DEFECT_RESIN:
@@ -70,18 +75,57 @@ def defect_action(defect: DefectIn) -> tuple[str, Optional[str]]:
     return defect.action or "avoid", None
 
 
+_CONSEQUENCE = {
+    "avoid": "no piece is placed over {what}",
+    "show": "a piece over {what} gets a warning",
+    "ask": "a piece is kept off {what} if possible, otherwise it needs approval",
+}
+
+# A mark may sit in the stone's margin, a little outside the usable
+# rectangle. Further out than this it is taken to be a mistake.
+_FRACTION_MIN, _FRACTION_MAX = -0.5, 1.5
+
+
 def defect_to_mm(
     defect: DefectIn, slab_length_mm: float, slab_width_mm: float,
 ) -> tuple[Optional[DefectSpec], Optional[str]]:
     """Convert one defect. Returns ``(spec, warning)``.
 
+    * ``x``, ``y`` are the CENTRE of the mark.
+    * A polygon (a broken corner) is used as drawn.
     * No position: never guessed, comes back as ``(None, warning)``.
     * A position but no size: a sticker marking a POINT. The point is
       used; the size of the damage is not guessed, and the warning asks
       for it.
-    * A defect that sticks out of the slab is clipped and reported.
     """
     action, action_warning = defect_action(defect)
+
+    def ok(v: float) -> bool:
+        return _FRACTION_MIN <= v <= _FRACTION_MAX
+
+    if defect.polygon:
+        if len(defect.polygon) < 3 or not all(ok(a) and ok(b) for a, b in defect.polygon):
+            return None, (
+                f"Defect {defect.id!r} has a polygon with fewer than 3 points "
+                "or points far outside the slab, so it was NOT taken into "
+                "account."
+            )
+        pts = tuple(
+            (round(a * slab_length_mm, 6), flip_y_mm(b * slab_width_mm, slab_width_mm))
+            for a, b in defect.polygon
+        )
+        xs = [pt[0] for pt in pts]
+        ys = [pt[1] for pt in pts]
+        if max(xs) - min(xs) <= 0 or max(ys) - min(ys) <= 0:
+            return None, (
+                f"Defect {defect.id!r} has a polygon with no area, so it was "
+                "NOT taken into account."
+            )
+        return DefectSpec(
+            defect_id=defect.id, type=defect.type, action=action,
+            x=min(xs), y=min(ys), w=max(xs) - min(xs), h=max(ys) - min(ys),
+            polygon=pts,
+        ), action_warning
     if defect.x is None or defect.y is None:
         missing = [n for n in ("x", "y") if getattr(defect, n) is None]
         return None, (
@@ -89,11 +133,13 @@ def defect_to_mm(
             "not placed on the slab and NOT taken into account. Its position "
             "was not guessed."
         )
-    if not (0.0 <= defect.x <= 1.0 and 0.0 <= defect.y <= 1.0):
+    if not (ok(defect.x) and ok(defect.y)):
         return None, (
-            f"Defect {defect.id!r} has a position outside 0-1 "
+            f"Defect {defect.id!r} has a position far outside the slab "
             f"(x={defect.x}, y={defect.y}), so it was NOT taken into account."
         )
+    cx = round(defect.x * slab_length_mm, 6)
+    cy = flip_y_mm(defect.y * slab_width_mm, slab_width_mm)
     sized = (
         defect.length_cm is not None and defect.width_cm is not None
         and defect.length_cm > 0 and defect.width_cm > 0
@@ -102,43 +148,21 @@ def defect_to_mm(
         what = defect.type.strip() or "defect"
         spec = DefectSpec(
             defect_id=defect.id, type=defect.type, action=action,
-            x=round(defect.x * slab_length_mm, 6),
-            y=flip_y_mm(defect.y * slab_width_mm, slab_width_mm),
-            w=0.0, h=0.0, size_known=False,
-        )
-        consequence = (
-            "no piece is placed over the marked point" if action == "avoid"
-            else "a piece over the marked point gets a warning"
+            x=cx, y=cy, w=0.0, h=0.0, size_known=False,
         )
         warning = (
             f"Defect {defect.id!r} ({what}) marks a point; the size of the "
             "damage is not known and was NOT guessed. Please measure it. "
-            f"Until then only the point itself is used: {consequence}."
+            "Until then only the point itself is used: "
+            f"{_CONSEQUENCE[action].format(what='the marked point')}."
         )
         return spec, " ".join(w for w in (action_warning, warning) if w)
     w = cm_to_mm(defect.length_cm)
     h = cm_to_mm(defect.width_cm)
-    x = round(defect.x * slab_length_mm, 6)
-    y = flip_y_mm(defect.y * slab_width_mm, slab_width_mm, h)
-    warning = action_warning
-    x2 = min(x + w, slab_length_mm)
-    y2 = y + h
-    y_clipped = max(y, 0.0)
-    if x2 < x + w - 1e-6 or y_clipped > y + 1e-6:
-        warning = " ".join(m for m in (warning, (
-            f"Defect {defect.id!r} reaches past the slab edge; only the part "
-            "on the slab is used."
-        )) if m)
-    spec = DefectSpec(
+    return DefectSpec(
         defect_id=defect.id, type=defect.type, action=action,
-        x=x, y=y_clipped, w=x2 - x, h=y2 - y_clipped,
-    )
-    if spec.w <= 0 or spec.h <= 0:
-        return None, (
-            f"Defect {defect.id!r} lies entirely off the slab, so it was "
-            "NOT taken into account."
-        )
-    return spec, warning
+        x=round(cx - w / 2.0, 6), y=round(cy - h / 2.0, 6), w=w, h=h,
+    ), action_warning
 
 
 def stone_outline_to_slab(
@@ -173,6 +197,12 @@ def slab_to_mm(slab: SlabIn, edge_trim_mm: float = 0.0) -> tuple[SlabSpec, list[
                     f"({spec.type.strip() or 'marked show'}) can be repaired "
                     "or shown - pieces may be placed over it."
                 )
+            elif spec.action == "ask" and spec.size_known:
+                warnings.append(
+                    f"Slab {slab.slab_id!r}: defect {spec.defect_id!r} "
+                    f"({spec.type.strip() or 'marked ask'}) is kept clear "
+                    "where possible; a piece placed over it needs approval."
+                )
     outline = None
     if slab.outline_mm:
         outline = stone_outline_to_slab(slab.outline_mm, edge_trim_mm)
@@ -198,6 +228,11 @@ def slab_to_mm(slab: SlabIn, edge_trim_mm: float = 0.0) -> tuple[SlabSpec, list[
             f"Slab {slab.slab_id!r} is cracked but released for cutting "
             "(status 'cracked_ok'): check where the crack runs."
         )
+    if not slab.size_confirmed:
+        warnings.append(
+            f"Slab {slab.slab_id!r}: its size is not confirmed. Measure it "
+            "before cutting; any plan for this slab needs approval."
+        )
     if slab.plus_mark:
         warnings.append(
             f"Slab {slab.slab_id!r} carries a plus mark. This is a note "
@@ -217,6 +252,7 @@ def slab_to_mm(slab: SlabIn, edge_trim_mm: float = 0.0) -> tuple[SlabSpec, list[
         slab_group=slab.slab_group,
         plus_mark=slab.plus_mark,
         outline=outline,
+        size_confirmed=slab.size_confirmed,
     ), warnings
 
 

@@ -493,7 +493,7 @@ $SKPOLY
   9
 $TDCREATE
  40
-2461401.6080671297
+2461401.8563541668
   9
 $TDUCREATE
  40
@@ -501,7 +501,7 @@ $TDUCREATE
   9
 $TDUPDATE
  40
-2461401.6080671297
+2461401.8563541668
   9
 $TDUUPDATE
  40
@@ -553,7 +553,7 @@ $SPLINESEGS
   9
 $HANDSEED
   5
-B9
+BB
   9
 $SURFTAB1
  70
@@ -933,11 +933,11 @@ $PSTYLEMODE
   9
 $FINGERPRINTGUID
   2
-{A5B8187F-5E72-4B04-AC13-DE7116E1AB76}
+{9E2313BE-865C-41F6-AEC6-8B7575A4D847}
   9
 $VERSIONGUID
   2
-{AAA045BE-287F-4AAE-8226-8BBFAE71FAA7}
+{52A8C74F-A64F-42E0-8213-F45A196CCF33}
   9
 $EXTNAMES
 290
@@ -1327,9 +1327,9 @@ ISM
   0
 CLASS
   1
-ACDBPLACEHOLDER
+LAYOUT
   2
-AcDbPlaceHolder
+AcDbLayout
   3
 ObjectDBX Classes
  90
@@ -1343,9 +1343,9 @@ ObjectDBX Classes
   0
 CLASS
   1
-LAYOUT
+ACDBPLACEHOLDER
   2
-AcDbLayout
+AcDbPlaceHolder
   3
 ObjectDBX Classes
  90
@@ -2237,7 +2237,7 @@ LAYER
 100
 AcDbSymbolTable
  70
-11
+12
   0
 LAYER
   5
@@ -2496,6 +2496,30 @@ STONE_OUTLINE
 0
  62
 9
+  6
+Continuous
+370
+-3
+390
+13
+347
+21
+  0
+LAYER
+  5
+93
+330
+1
+100
+AcDbSymbolTableRecord
+100
+AcDbLayerTableRecord
+  2
+DRAFT
+ 70
+0
+ 62
+1
   6
 Continuous
 370
@@ -3305,7 +3329,7 @@ ACAD
   0
 APPID
   5
-B6
+B8
 330
 3
 100
@@ -3319,7 +3343,7 @@ HATCHBACKGROUNDCOLOR
   0
 APPID
   5
-B7
+B9
 330
 3
 100
@@ -5431,7 +5455,7 @@ ENTITIES
   0
 LWPOLYLINE
   5
-93
+94
 330
 17
 100
@@ -5463,7 +5487,7 @@ AcDbPolyline
   0
 LWPOLYLINE
   5
-94
+95
 330
 17
 100
@@ -5497,7 +5521,7 @@ AcDbPolyline
   0
 TEXT
   5
-95
+96
 330
 17
 100
@@ -5527,7 +5551,7 @@ AcDbText
   0
 TEXT
   5
-96
+97
 330
 17
 100
@@ -5545,7 +5569,7 @@ AcDbText
  40
 25.666666666666668
   1
-slab 2800 x 1600 mm · quartzite · company · waste 51.79% · blade 3.5 mm · status ok_to_cut · SUGGESTION, not approved
+slab 2800 x 1600 mm · quartzite · company · waste 51.79% · blade 3.5 mm · status ok_to_cut · DRAFT - not approved
  11
 0.0
  21
@@ -5557,7 +5581,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-97
+98
 330
 17
 100
@@ -5589,7 +5613,7 @@ AcDbPolyline
   0
 TEXT
   5
-98
+99
 330
 17
 100
@@ -5623,7 +5647,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-99
+9A
 330
 17
 100
@@ -5655,7 +5679,7 @@ AcDbPolyline
   0
 TEXT
   5
-9A
+9B
 330
 17
 100
@@ -5689,7 +5713,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9B
+9C
 330
 17
 100
@@ -5721,7 +5745,7 @@ AcDbPolyline
   0
 TEXT
   5
-9C
+9D
 330
 17
 100
@@ -5755,7 +5779,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9D
+9E
 330
 17
 100
@@ -5787,7 +5811,7 @@ AcDbPolyline
   0
 TEXT
   5
-9E
+9F
 330
 17
 100
@@ -5821,7 +5845,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9F
+A0
 330
 17
 100
@@ -5853,7 +5877,7 @@ AcDbPolyline
   0
 TEXT
   5
-A0
+A1
 330
 17
 100
@@ -5887,7 +5911,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-A1
+A2
 330
 17
 100
@@ -5919,7 +5943,7 @@ AcDbPolyline
   0
 TEXT
   5
-A2
+A3
 330
 17
 100
@@ -5953,7 +5977,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-A3
+A4
 330
 17
 100
@@ -5985,7 +6009,7 @@ AcDbPolyline
   0
 TEXT
   5
-A4
+A5
 330
 17
 100
@@ -6017,9 +6041,43 @@ AcDbText
  73
 2
   0
+TEXT
+  5
+A6
+330
+17
+100
+AcDbEntity
+  8
+DRAFT
+100
+AcDbText
+ 10
+1400.0
+ 20
+800.0
+ 30
+0.0
+ 40
+400.0
+  1
+DRAFT
+ 72
+1
+ 11
+1400.0
+ 21
+800.0
+ 31
+0.0
+100
+AcDbText
+ 73
+2
+  0
 LWPOLYLINE
   5
-A5
+A7
 330
 17
 100
@@ -6051,7 +6109,7 @@ AcDbPolyline
   0
 TEXT
   5
-A6
+A8
 330
 17
 100
@@ -6085,7 +6143,7 @@ AcDbText
   0
 TEXT
   5
-A7
+A9
 330
 17
 100
@@ -6119,7 +6177,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-A8
+AA
 330
 17
 100
@@ -6151,7 +6209,7 @@ AcDbPolyline
   0
 TEXT
   5
-A9
+AB
 330
 17
 100
@@ -6185,7 +6243,7 @@ AcDbText
   0
 TEXT
   5
-AA
+AC
 330
 17
 100
@@ -6219,7 +6277,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-AB
+AD
 330
 17
 100
@@ -6251,7 +6309,7 @@ AcDbPolyline
   0
 TEXT
   5
-AC
+AE
 330
 17
 100
@@ -6285,7 +6343,7 @@ AcDbText
   0
 TEXT
   5
-AD
+AF
 330
 17
 100
@@ -6319,7 +6377,7 @@ AcDbText
   0
 LINE
   5
-AE
+B0
 330
 17
 100
@@ -6343,7 +6401,7 @@ AcDbLine
   0
 TEXT
   5
-AF
+B1
 330
 17
 100
@@ -6373,7 +6431,7 @@ AcDbText
   0
 LINE
   5
-B0
+B2
 330
 17
 100
@@ -6397,7 +6455,7 @@ AcDbLine
   0
 TEXT
   5
-B1
+B3
 330
 17
 100
@@ -6427,7 +6485,7 @@ AcDbText
   0
 LINE
   5
-B2
+B4
 330
 17
 100
@@ -6451,7 +6509,7 @@ AcDbLine
   0
 TEXT
   5
-B3
+B5
 330
 17
 100
@@ -6481,7 +6539,7 @@ AcDbText
   0
 LINE
   5
-B4
+B6
 330
 17
 100
@@ -6505,7 +6563,7 @@ AcDbLine
   0
 TEXT
   5
-B5
+B7
 330
 17
 100
@@ -7623,7 +7681,7 @@ CREATED_BY_EZDXF
   3
 WRITTEN_BY_EZDXF
 350
-B8
+BA
   0
 DICTIONARYVAR
   5
@@ -7635,7 +7693,7 @@ DictionaryVariables
 280
 0
   1
-1.4.3 @ 2026-12-26T11:05:37.769036+00:00
+1.4.3 @ 2026-12-26T17:03:09.231300+00:00
   0
 VISUALSTYLE
   5
@@ -14189,7 +14247,7 @@ strokes_ogs.tif
   0
 DICTIONARYVAR
   5
-B8
+BA
 330
 2D
 100
@@ -14197,7 +14255,7 @@ DictionaryVariables
 280
 0
   1
-1.4.3 @ 2026-12-26T11:05:37.771568+00:00
+1.4.3 @ 2026-12-26T17:03:09.233812+00:00
   0
 ENDSEC
   0

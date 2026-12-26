@@ -22,28 +22,31 @@ def test_slab_length_runs_along_x():
     assert spec.material == "granite" and spec.serial == "MADE-UP-7"
 
 
-def test_defect_y_axis_is_flipped_from_top_left():
-    """x=0.1, y=0.25 from the TOP LEFT of a 300 x 200 cm slab, box 20 x 10 cm:
-    left edge 300 mm, top edge 500 mm below the top = 1500 mm up, so the
-    box spans y 1400-1500 in the engine's bottom-left frame."""
+def test_defect_xy_is_the_centre_and_y_is_flipped_from_top_left():
+    """STEP 2 B4: x, y is the CENTRE of the mark. x=0.1, y=0.25 from the
+    TOP LEFT of a 300 x 200 cm slab, box 20 x 10 cm: centre 300 mm from
+    the left and 500 mm below the top = 1500 mm up, so the box spans
+    x 200-400, y 1450-1550 in the engine's bottom-left frame."""
     d = DefectIn(id="d1", type="crack", action="avoid", x=0.1, y=0.25,
                  length_cm=20, width_cm=10)
     spec, warning = defect_to_mm(d, 3000.0, 2000.0)
     assert warning is None
-    assert (spec.x, spec.y, spec.w, spec.h) == pytest.approx((300.0, 1400.0, 200.0, 100.0))
+    assert (spec.x, spec.y, spec.w, spec.h) == pytest.approx((200.0, 1450.0, 200.0, 100.0))
 
 
-def test_defect_in_top_left_corner_lands_at_the_top():
+def test_defect_centred_on_the_top_left_corner_lands_at_the_top():
     d = DefectIn(id="d", x=0.0, y=0.0, length_cm=10, width_cm=10)
     spec, _ = defect_to_mm(d, 3000.0, 2000.0)
-    assert (spec.x, spec.y) == pytest.approx((0.0, 1900.0))
+    assert (spec.x, spec.y) == pytest.approx((-50.0, 1950.0))
+    assert (spec.x + spec.w / 2, spec.y + spec.h / 2) == pytest.approx((0.0, 2000.0))
 
 
-def test_defect_at_bottom_is_clipped_not_dropped():
+def test_defect_at_the_bottom_edge_is_kept_whole():
+    """A mark near the edge is not cut down to the usable rectangle: the
+    real stone may reach past it (stone outline)."""
     d = DefectIn(id="d", x=0.5, y=0.99, length_cm=10, width_cm=10)
-    spec, warning = defect_to_mm(d, 3000.0, 2000.0)
-    assert spec.y == 0.0 and spec.h == pytest.approx(20.0)
-    assert "past the slab edge" in warning
+    spec, _ = defect_to_mm(d, 3000.0, 2000.0)
+    assert (spec.x, spec.y, spec.w, spec.h) == pytest.approx((1450.0, -30.0, 100.0, 100.0))
 
 
 @pytest.mark.parametrize("kwargs", [

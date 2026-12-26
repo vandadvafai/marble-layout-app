@@ -32,6 +32,7 @@ NOT import it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
@@ -58,8 +59,18 @@ class CutSeg:
     end: float         # along-axis end
     blade: float
     serves: list[int] = field(default_factory=list)  # indexes into rects
+    # True = this end is on the edge of the stone being cut (the slab
+    # edge, or the edge of a part that was separated and moved away), so
+    # the blade has nothing to run into beyond it.
     start_on_edge: bool = False
     end_on_edge: bool = False
+    # Only when pieces may be moved between cuts: the cut runs right
+    # through the part it lies in.
+    through_part: bool = False
+    # The part of the slab this cut lies in (None = the whole slab).
+    part: Optional[Frame] = None
+    # Whether each end is on the edge of the SLAB (None = same as above).
+    slab_ends: Optional[tuple[bool, bool]] = None
 
     @property
     def length(self) -> float:
@@ -68,6 +79,13 @@ class CutSeg:
     @property
     def edge_to_edge(self) -> bool:
         return self.start_on_edge and self.end_on_edge
+
+    @property
+    def slab_edge_to_edge(self) -> bool:
+        """The line runs from slab edge to slab edge."""
+        if self.slab_ends is None:
+            return self.edge_to_edge
+        return self.slab_ends[0] and self.slab_ends[1]
 
     @property
     def shared(self) -> bool:
@@ -98,7 +116,17 @@ class CutSeg:
                 out.append((self.end, self.band_lo, run_out, self.blade))
             else:
                 out.append((self.band_lo, self.end, self.blade, run_out))
-        return out
+        if self.part is None:
+            return out
+        # Everything outside this part has been moved away.
+        px0, py0, px1, py1 = self.part
+        clipped: list[Rect] = []
+        for x, y, w, h in out:
+            x0, y0 = max(x, px0), max(y, py0)
+            x1, y1 = min(x + w, px1), min(y + h, py1)
+            if x1 - x0 > EPS and y1 - y0 > EPS:
+                clipped.append((x0, y0, x1 - x0, y1 - y0))
+        return clipped
 
 
 def piece_sides(
@@ -190,6 +218,7 @@ def derive_cuts(
     max_cut_length: Optional[float] = None,
     run_out_hard: bool = True,
     blockers: Sequence[Rect] = (),
+    allow_partial: bool = False,
 ) -> tuple[list[CutSeg], list[str]]:
     """Return ``(cuts, problems)`` for the placed rectangles.
 
@@ -198,6 +227,10 @@ def derive_cuts(
     rest. With ``run_out_hard=False`` a cut whose run-out reaches a piece
     is still returned (the caller counts the clash); a neighbour closer
     than the blade is a problem either way.
+
+    With ``allow_partial`` the cuts that can be made are returned next to
+    the problems (for checking a plan drawn by hand); otherwise any
+    problem means no cuts at all.
     """
     problems: list[str] = []
     fx0, fy0, fx1, fy1 = frame
@@ -285,7 +318,7 @@ def derive_cuts(
                     "split": len(g["groups"]) > 1,
                 })
 
-    if problems:
+    if problems and not allow_partial:
         return [], problems
 
     # 3. Decide how far each cut runs.
@@ -332,7 +365,104 @@ def derive_cuts(
         decided[id(c)] if policy == POLICY_STEPPED else 0,
         c.orient, c.band_lo, c.start,
     ))
-    return cuts, []
+    return cuts, problems
+
+
+def derive_cuts_movable(
+    frame: Frame,
+    rects: Sequence[Rect],
+    blade: float,
+    run_out: float,
+    max_cut_length: Optional[float] = None,
+    run_out_hard: bool = True,
+    blockers: Sequence[Rect] = (),
+    allow_partial: bool = False,
+) -> tuple[list[CutSeg], list[str]]:
+    """Cuts for a factory that MOVES pieces between cuts.
+
+    Wherever a cut can run right through the part in hand without
+    touching a piece, it does: the two parts are then moved apart and
+    each is cut on its own, so that cut has no run-out to worry about.
+    Only where no such cut exists (pieces locked around each other) do
+    cuts stop inside the part, and there the run-out rule applies to the
+    pieces of that part alone.
+
+    Cuts come back in cutting order: a through cut first, then everything
+    in the first part it made, then everything in the second.
+    """
+    cuts: list[CutSeg] = []
+    problems: list[str] = []
+    fx0, fy0, fx1, fy1 = frame
+
+    def slab_ends(orient: str, start: float, end: float) -> tuple[bool, bool]:
+        lo, hi = (fx0, fx1) if orient == "h" else (fy0, fy1)
+        return start <= lo + EPS, end >= hi - EPS
+
+    def in_part(r: Rect, part: Frame) -> bool:
+        cx, cy = r[0] + r[2] / 2.0, r[1] + r[3] / 2.0
+        return (part[0] - EPS <= cx <= part[2] + EPS
+                and part[1] - EPS <= cy <= part[3] + EPS)
+
+    def solve(part: Frame, idxs: list[int], blks: list[Rect]) -> None:
+        if not idxs:
+            return
+        px0, py0, px1, py1 = part
+        standing = [rects[i] for i in idxs] + blks
+        best = None
+        for i in idxs:
+            for orient, lo, _s0, _s1 in piece_sides(rects[i], part, blade):
+                length = (px1 - px0) if orient == "h" else (py1 - py0)
+                if max_cut_length is not None and length > max_cut_length + EPS:
+                    continue
+                if any(_blocks(orient, lo, blade, r) is not None for r in standing):
+                    continue
+                key = (-round(length, 3), orient, round(lo, 3))
+                if best is None or key < best[0]:
+                    best = (key, orient, lo)
+        if best is None:
+            # Nothing runs right through: these cuts stop inside the part.
+            sub, probs = derive_cuts(
+                part, [rects[i] for i in idxs], blade, run_out, POLICY_THROUGH,
+                max_cut_length, run_out_hard, blks, allow_partial,
+            )
+            problems.extend(
+                re.sub(r"piece #(\d+)", lambda m: f"piece #{idxs[int(m.group(1))]}", msg)
+                for msg in probs
+            )
+            for c in sub:
+                c.serves = [idxs[k] for k in c.serves]
+                c.part = part
+                c.slab_ends = slab_ends(c.orient, c.start, c.end)
+                cuts.append(c)
+            return
+        _, orient, lo = best
+        start, end = (px0, px1) if orient == "h" else (py0, py1)
+        serves = sorted({
+            i for i in idxs
+            for o, l, _a, _b in piece_sides(rects[i], part, blade)
+            if o == orient and abs(l - lo) < 1e-3
+        })
+        cuts.append(CutSeg(
+            orient=orient, band_lo=lo, start=start, end=end, blade=blade,
+            serves=serves, start_on_edge=True, end_on_edge=True,
+            through_part=True, part=part,
+            slab_ends=slab_ends(orient, start, end),
+        ))
+        if orient == "h":
+            halves = [(px0, py0, px1, lo), (px0, lo + blade, px1, py1)]
+        else:
+            halves = [(px0, py0, lo, py1), (lo + blade, py0, px1, py1)]
+        for half in halves:
+            solve(
+                half,
+                [i for i in idxs if in_part(rects[i], half)],
+                [r for r in blks if in_part(r, half)],
+            )
+
+    solve(frame, list(range(len(rects))), list(blockers))
+    if problems and not allow_partial:
+        return [], problems
+    return cuts, problems
 
 
 def _nearest_crossings(

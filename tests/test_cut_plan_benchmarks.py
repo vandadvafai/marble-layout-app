@@ -1,0 +1,185 @@
+"""STEP 2 F - the benchmarks as tests.
+
+The real benchmark files (``tests/fixtures/benchmark_wall_plan.json`` and
+``benchmark_floor_plan.json``) are used when they are there and skipped
+when they are not. The stand-in jobs of the same size and kind are made
+up (see ``tests/cut_plan_benchmarks.py``) and always run.
+"""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from placement_engine.api.main import app
+
+from tests.cut_plan_benchmarks import (
+    FLOOR_FILE, WALL_FILE, figures_row, load_real, standin_floor,
+    standin_wall, without_positions,
+)
+
+URL = "/api/v1/cut-plans"
+client = TestClient(app)
+
+RUN_OUT_60 = {"run_out_mm": {"value": 60, "kind": "never_break"}}
+
+
+def _plan(body, rules=None):
+    r = client.post(URL, json={**body, "rules": rules or {}})
+    assert r.status_code == 200, r.text
+    options = r.json()["options"]
+    for o in options:
+        assert o["check"]["passed"] is True, o["check"]["errors"]
+        assert o["approved"] is False
+    return options
+
+
+def _check(bench):
+    body = {k: bench[k] for k in ("slabs", "pieces", "pattern") if k in bench}
+    r = client.post(f"{URL}/check", json={**body, "plan": bench["plan"]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+# ---------------------------------------------------------------------------
+# Wall
+# ---------------------------------------------------------------------------
+
+
+def _wall_checks(bench, n_pieces, n_slabs):
+    body = without_positions(bench, keep_locked=False)
+    assert all(p.get("can_rotate") is False for p in body["pieces"])     # no rotation
+    assert all("x_mm" not in p for p in body["pieces"])                  # positions removed
+
+    # F1: run-out 60 (hard) and the 10 mm allowance: everything placed.
+    best = _plan(body, RUN_OUT_60)[0]
+    row = figures_row("ours, run-out 60", best)
+    assert (row["pieces"], row["not_placed"]) == (n_pieces, 0), best["unplaced"]
+    assert row["slabs"] <= n_slabs and row["clashes"] == 0 and row["need_approval"] == 0
+    group_of = {s["slab_id"]: s.get("slab_group") for s in bench["slabs"]}
+    want = {p["code"]: p.get("required_group") for p in bench["pieces"]}
+    for s in best["slabs"]:
+        for p in s["pieces"]:
+            assert p["rotation_deg"] == 0
+            if want[p["code"]] is not None:
+                assert group_of[s["slab_id"]] == want[p["code"]]
+
+    # F1: run-out 100 as "prefer": everything placed, the clashes reported.
+    soft = _plan(body)[0]
+    row = figures_row("ours, run-out 100 prefer", soft)
+    assert (row["pieces"], row["not_placed"]) == (n_pieces, 0), soft["unplaced"]
+    listed = [w for w in soft["check"]["warnings"] if w["rule"] == "run_out_clear"]
+    assert len(listed) == row["clashes"] == soft["figures"]["run_out_clashes"]
+    return best, soft
+
+
+def _wall_original_checks(bench):
+    # F2: the plan as drawn is readable by /check, with a short list.
+    data = _check(bench)
+    check = data["check"]
+    assert data["approved"] is False and data["cuts_were_derived"] is True
+    assert len(check["summary"]) <= 8
+    n_slabs = len(bench["plan"]["slabs"])
+    # Never more than a line per kind of finding per slab.
+    assert len(check["errors"]) + len(check["warnings"]) <= 6 * n_slabs
+    return data
+
+
+def test_standin_wall_all_60_pieces_on_18_slabs():
+    bench = standin_wall()
+    assert (len(bench["slabs"]), len(bench["pieces"])) == (18, 60)
+    best, soft = _wall_checks(bench, 60, 18)
+    assert figures_row("", best)["slabs"] == 18
+    assert figures_row("", soft)["clashes"] > 0          # 100 mm does not fit clear
+
+
+def test_standin_wall_original_is_readable_by_check_with_a_short_list():
+    bench = standin_wall()
+    data = _wall_original_checks(bench)
+    check = data["check"]
+    assert check["passed"] is True, check["errors"]
+    # Drawn touching: 42 pieces had to move by the blade width.
+    assert len(data["moved_pieces"]) == 42
+    assert max(max(m["dx_mm"], m["dy_mm"]) for m in data["moved_pieces"]) == 3.5
+    # The only finding: cuts that end next to a piece, once per slab.
+    assert check["errors"] == []
+    assert {w["rule"] for w in check["warnings"]} == {"run_out_clear"}
+    assert len(check["warnings"]) == 18 and len(check["summary"]) == 1
+    row = figures_row("original", data["plan"])
+    assert (row["pieces"], row["slabs"], row["outside_usable"]) == (60, 18, 0)
+    # Ours is no worse than the drawn plan on the same rules.
+    ours = figures_row("ours", _plan(without_positions(bench, keep_locked=False))[0])
+    assert ours["slabs"] <= row["slabs"] and ours["clashes"] <= row["clashes"]
+
+
+def test_real_wall_benchmark():
+    bench = load_real(WALL_FILE)
+    if bench is None:
+        pytest.skip(f"{WALL_FILE.name} is not in the repo yet")
+    _wall_checks(bench, len(bench["pieces"]), len(bench["slabs"]))
+    if "plan" in bench:
+        _wall_original_checks(bench)
+
+
+# ---------------------------------------------------------------------------
+# Floor
+# ---------------------------------------------------------------------------
+
+
+def _floor_checks(bench, n_pieces, slabs_offered):
+    """Keep the vein-locked pieces, place the others again."""
+    body = without_positions(bench)
+    body["slabs"] = body["slabs"][:slabs_offered]
+    best = _plan(body)[0]
+    locked = {p["code"]: p for p in bench["pieces"] if p.get("vein_locked")}
+    for s in best["slabs"]:
+        for p in s["pieces"]:
+            if p["code"] not in locked:
+                continue
+            src = locked[p["code"]]
+            dx, dy = p["moved_mm"] or (0.0, 0.0)
+            assert s["slab_id"] == src["slab_id"]
+            assert (round(p["x_mm"] - dx, 2), round(p["y_mm"] - dy, 2)) == (
+                src["x_mm"], src["y_mm"])
+            assert p["rotation_deg"] == src.get("rotation_deg", 0)
+            assert abs(dx) <= 3.5 * 3 and abs(dy) <= 3.5 * 3   # the blade only
+    return best
+
+
+def test_standin_floor_all_27_pieces_on_8_slabs_and_the_honest_answer_for_7():
+    bench = standin_floor()
+    assert (len(bench["slabs"]), len(bench["pieces"])) == (8, 27)
+    assert sum(1 for p in bench["pieces"] if p.get("vein_locked")) == 12
+
+    best = _floor_checks(bench, 27, 8)
+    row = figures_row("ours, 8 slabs offered", best)
+    assert (row["pieces"], row["not_placed"]) == (27, 0)
+    assert row["slabs"] <= 8
+
+    # One slab fewer: in this made-up job it is possible...
+    seven = figures_row("ours, 7 slabs offered", _floor_checks(bench, 27, 7))
+    assert (seven["pieces"], seven["not_placed"], seven["slabs"]) == (27, 0, 7)
+    # ... and six is not, and the engine says so instead of forcing it.
+    six = _floor_checks(bench, 27, 6)
+    assert len(six["unplaced"]) == 3
+    assert all("no room left" in u["reason"].lower() or "larger" in u["reason"].lower()
+               for u in six["unplaced"])
+
+
+def test_standin_floor_original_is_readable_by_check():
+    data = _check(standin_floor())
+    assert data["check"]["passed"] is True, data["check"]["errors"]
+    row = figures_row("original", data["plan"])
+    assert (row["pieces"], row["slabs"]) == (27, 8)
+    assert len(data["moved_pieces"]) == 17
+
+
+def test_real_floor_benchmark():
+    bench = load_real(FLOOR_FILE)
+    if bench is None:
+        pytest.skip(f"{FLOOR_FILE.name} is not in the repo yet")
+    n = len(bench["slabs"])
+    best = _floor_checks(bench, len(bench["pieces"]), n)
+    assert not best["unplaced"], best["unplaced"]
+    # One slab fewer is tried and reported, never asserted either way.
+    fewer = _floor_checks(bench, len(bench["pieces"]), n - 1)
+    print(f"\nfloor with {n - 1} slabs: {len(fewer['unplaced'])} piece(s) not placed")

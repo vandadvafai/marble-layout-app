@@ -1,6 +1,6 @@
 {
-  "contract_version": "2",
-  "engine_version": "0.1.39",
+  "contract_version": "3",
+  "engine_version": "0.1.40",
   "units": "mm, origin bottom-left of the slab, x along the slab length",
   "approved": false,
   "pattern": "random",
@@ -12,7 +12,8 @@
       ],
       "approved": false,
       "stays_inside_usable": true,
-      "outside_usable_reason": "",
+      "needs_approval": false,
+      "approval_reason": "",
       "figures": {
         "pieces_placed": 6,
         "pieces_not_placed": 0,
@@ -30,7 +31,8 @@
         "usable_area_m2": 6.0,
         "usable_area_used_pct": 45.33,
         "pieces_outside_usable": 0,
-        "pieces_needing_approval": 0
+        "pieces_needing_approval": 0,
+        "slabs_needing_approval": 0
       },
       "slabs": [
         {
@@ -43,6 +45,8 @@
           "status": "ok_to_cut",
           "slab_group": null,
           "plus_mark": false,
+          "size_confirmed": true,
+          "needs_approval": false,
           "stone_outline_mm": null,
           "pieces": [
             {
@@ -58,6 +62,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -74,6 +79,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -90,6 +96,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -106,6 +113,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -122,6 +130,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -138,6 +147,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             }
@@ -157,6 +167,7 @@
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": true,
               "serves": [
@@ -178,6 +189,7 @@
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": true,
               "serves": [
@@ -199,6 +211,7 @@
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": true,
               "serves": [
@@ -221,6 +234,7 @@
               "length_mm": 1600.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": true,
               "serves": [
@@ -244,6 +258,7 @@
               "length_mm": 1000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": true,
               "serves": [
@@ -265,6 +280,7 @@
               "length_mm": 1000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": false,
               "serves": [
@@ -285,6 +301,7 @@
               "length_mm": 500.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": false,
               "serves": [
@@ -305,6 +322,7 @@
               "length_mm": 300.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": true,
               "serves": [
@@ -326,6 +344,7 @@
               "length_mm": 300.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": false,
               "serves": [
@@ -481,6 +500,7 @@
         "checks_run": [
           "every_piece_once",
           "slab_status",
+          "slab_size",
           "slab_assignment",
           "slab_group",
           "pattern",
@@ -488,6 +508,7 @@
           "sizes_unchanged",
           "on_stone",
           "outside_usable",
+          "needs_approval",
           "no_overlap",
           "blade_gap",
           "avoid_defects",
@@ -508,7 +529,8 @@
           "manufacturability of non-rectangular outlines (inside corners, curves)",
           "blade run-out along the edges of pieces that are cut from a DXF outline",
           "whether a piece is on the stone, for slabs sent without a stone outline"
-        ]
+        ],
+        "summary": []
       }
     },
     {
@@ -516,7 +538,8 @@
       "also_best_for": [],
       "approved": false,
       "stays_inside_usable": true,
-      "outside_usable_reason": "",
+      "needs_approval": false,
+      "approval_reason": "",
       "figures": {
         "pieces_placed": 6,
         "pieces_not_placed": 0,
@@ -534,7 +557,8 @@
         "usable_area_m2": 6.0,
         "usable_area_used_pct": 45.33,
         "pieces_outside_usable": 0,
-        "pieces_needing_approval": 0
+        "pieces_needing_approval": 0,
+        "slabs_needing_approval": 0
       },
       "slabs": [
         {
@@ -547,6 +571,8 @@
           "status": "ok_to_cut",
           "slab_group": null,
           "plus_mark": false,
+          "size_confirmed": true,
+          "needs_approval": false,
           "stone_outline_mm": null,
           "pieces": [
             {
@@ -562,6 +588,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -578,6 +605,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -594,6 +622,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -610,6 +639,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -626,6 +656,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -642,6 +673,7 @@
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             }
@@ -661,6 +693,7 @@
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": true,
               "serves": [
@@ -684,6 +717,7 @@
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": true,
               "serves": [
@@ -705,6 +739,7 @@
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": false,
               "serves": [
@@ -725,6 +760,7 @@
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": true,
               "serves": [
@@ -746,6 +782,7 @@
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": false,
               "serves": [
@@ -766,6 +803,7 @@
               "length_mm": 2000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": true,
               "serves": [
@@ -791,6 +829,7 @@
               "length_mm": 2000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": true,
               "serves": [
@@ -812,6 +851,7 @@
               "length_mm": 1003.5,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": true,
               "serves": [
@@ -977,6 +1017,7 @@
         "checks_run": [
           "every_piece_once",
           "slab_status",
+          "slab_size",
           "slab_assignment",
           "slab_group",
           "pattern",
@@ -984,6 +1025,7 @@
           "sizes_unchanged",
           "on_stone",
           "outside_usable",
+          "needs_approval",
           "no_overlap",
           "blade_gap",
           "avoid_defects",
@@ -1004,7 +1046,8 @@
           "manufacturability of non-rectangular outlines (inside corners, curves)",
           "blade run-out along the edges of pieces that are cut from a DXF outline",
           "whether a piece is on the stone, for slabs sent without a stone outline"
-        ]
+        ],
+        "summary": []
       }
     }
   ],
@@ -1034,7 +1077,7 @@
       "unit": "yes/no",
       "kind": "never_break",
       "status": "unconfirmed",
-      "note": "Pieces stay where they are until the whole slab is finished.",
+      "note": "False: pieces stay where they are until the whole slab is finished, so a cut that stops inside the slab needs its run-out clear. True: after a cut that runs right through a part, the two parts are moved apart and each is cut on its own; such a cut has no run-out problem.",
       "value": false
     },
     "allow_rotation_90": {
@@ -1129,11 +1172,11 @@
       "note": "How far a piece may reach past the usable rectangle. Not set = limited only by the stone outline. A piece never leaves the stone outline, whatever this says.",
       "value": null
     },
-    "outside_usable_no_approval_mm": {
+    "outside_usable_free_mm": {
       "unit": "mm",
       "kind": "prefer",
       "status": "unconfirmed",
-      "note": "A piece that reaches past the usable rectangle by no more than this needs no approval, provided the stone outline is known and the piece stays on the stone.",
+      "note": "On each side, a piece may reach this far past the usable rectangle without approval. It must stay on the stone: with a stone outline that is checked; without one the stone is taken to reach this far. Going further is only ever a suggestion that needs approval.",
       "value": 10.0
     }
   },
@@ -1150,7 +1193,7 @@
     "min_offcut_listed_mm",
     "cutting_tolerance_mm",
     "max_outside_usable_mm",
-    "outside_usable_no_approval_mm"
+    "outside_usable_free_mm"
   ],
   "rules_not_checked": [
     "min_piece_side_mm",
@@ -1166,6 +1209,7 @@
     "Neighbouring pieces are separated by the blade only: no joint and no extra gap.",
     "A piece with an outline is kept to that outline and cut from the DXF, unless cut_whole is true: then its full rectangle is sawn out and the outline is shaped later. Outlines are not checked for manufacturability.",
     "Blade run-out clashes are warnings (counted per slab) while the run_out_mm rule is of kind 'prefer'; set its kind to 'never_break' to make them errors.",
+    "A piece may reach up to outside_usable_free_mm past the usable rectangle on each side without approval. Anything marked needs_approval is offered only when it saves a slab or places a piece that would not fit otherwise.",
     "Cut start and end points are the centre line of the blade."
   ]
 }

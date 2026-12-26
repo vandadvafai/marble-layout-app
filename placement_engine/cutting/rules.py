@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 RuleKind = Literal["never_break", "prefer"]
 RuleStatus = Literal["confirmed", "unconfirmed"]
 
-CUTTING_RULES_VERSION = "3"
+CUTTING_RULES_VERSION = "4"
 
 MATERIALS = ("marble", "granite", "quartzite", "other")
 
@@ -122,7 +122,13 @@ class CuttingRules(BaseModel):
     )
     pieces_can_be_moved_between_cuts: SwitchRule = SwitchRule(
         value=False, kind="never_break", status="unconfirmed",
-        note="Pieces stay where they are until the whole slab is finished.",
+        note=(
+            "False: pieces stay where they are until the whole slab is "
+            "finished, so a cut that stops inside the slab needs its "
+            "run-out clear. True: after a cut that runs right through a "
+            "part, the two parts are moved apart and each is cut on its "
+            "own; such a cut has no run-out problem."
+        ),
     )
     allow_rotation_90: SwitchRule = SwitchRule(
         value=True, kind="never_break", status="unconfirmed",
@@ -190,12 +196,14 @@ class CuttingRules(BaseModel):
             "stone outline, whatever this says."
         ),
     )
-    outside_usable_no_approval_mm: LengthRule = LengthRule(
+    outside_usable_free_mm: LengthRule = LengthRule(
         value=10.0, kind="prefer", status="unconfirmed",
         note=(
-            "A piece that reaches past the usable rectangle by no more than "
-            "this needs no approval, provided the stone outline is known and "
-            "the piece stays on the stone."
+            "On each side, a piece may reach this far past the usable "
+            "rectangle without approval. It must stay on the stone: with a "
+            "stone outline that is checked; without one the stone is taken "
+            "to reach this far. Going further is only ever a suggestion "
+            "that needs approval."
         ),
     )
 
@@ -221,6 +229,18 @@ class CuttingRules(BaseModel):
     @property
     def tolerance(self) -> float:
         return float(self.cutting_tolerance_mm.value)
+
+    @property
+    def free_outside(self) -> float:
+        """How far past the usable rectangle a piece may go, per side,
+        without approval (never more than ``max_outside_usable_mm``)."""
+        free = float(self.outside_usable_free_mm.value)
+        cap = self.max_outside_usable_mm.value
+        return free if cap is None else min(free, float(cap))
+
+    @property
+    def may_move(self) -> bool:
+        return bool(self.pieces_can_be_moved_between_cuts.value)
 
     @model_validator(mode="after")
     def _consistent(self) -> "CuttingRules":

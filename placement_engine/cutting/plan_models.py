@@ -1,4 +1,4 @@
-"""Versioned input / output models for the cut-plan engine (contract v1).
+"""Versioned input / output models for the cut-plan engine (contract v3).
 
 INPUT is what AVANDAD OS sends: slabs and pieces in centimetres, defect
 positions as fractions from the slab's TOP LEFT corner.
@@ -18,14 +18,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from placement_engine.cutting.rules import CuttingRules
 
-CONTRACT_VERSION = "2"
+CONTRACT_VERSION = "3"
 
 Ownership = Literal["company", "customer"]
 Material = Literal["marble", "granite", "quartzite", "other"]
-DefectAction = Literal["avoid", "show"]
+DefectAction = Literal["avoid", "show", "ask"]
 OffcutClass = Literal["keep_as_stock", "return_to_customer", "sample", "discard"]
 Objective = Literal[
-    "least_waste", "largest_offcut", "fewest_cuts", "outside_usable_area",
+    "least_waste", "largest_offcut", "fewest_cuts", "with_approval",
 ]
 SlabStatus = Literal["ok_to_cut", "cracked_ok", "checked_ok", "not_cleared"]
 Pattern = Literal["random", "fixed", "vein_matched", "bookmatch"]
@@ -50,16 +50,21 @@ class DefectIn(_In):
     #           warning.
     # Anything else follows ``action``.
     type: str = ""
-    # Left out: "avoid" for blue (always), "show" for resin, "avoid" for
-    # any other type.
+    # "avoid" = never under a piece. "show" = allowed, with a warning.
+    # "ask" = keep off it if possible, otherwise use it and mark the piece
+    # needs_approval. Left out: "avoid" for blue (always), "show" for
+    # resin, "avoid" for any other type.
     action: Optional[DefectAction] = None
     # Fractions of the slab length (x, from the left) and slab width (y,
-    # from the TOP). With a size: the top-left corner of the defect box.
-    # Without a size: the point the sticker marks.
+    # from the TOP): the CENTRE of the mark. With a size the defect is a
+    # box centred there; without a size it is a point.
     x: Optional[float] = None
     y: Optional[float] = None
     length_cm: Optional[float] = None
     width_cm: Optional[float] = None
+    # The real shape of the damage (a broken corner): [x, y] points in
+    # the same fractions as x and y. When given it replaces the box.
+    polygon: Optional[list[tuple[float, float]]] = None
 
 
 class SlabIn(_In):
@@ -76,6 +81,9 @@ class SlabIn(_In):
     status: Optional[SlabStatus] = None
     slab_group: Optional[str] = None
     plus_mark: bool = False
+    # False = the size was not measured. The slab is used, with a warning,
+    # and its plan is marked needs_approval.
+    size_confirmed: bool = True
     # The real stone edge: points in mm measured from the BOTTOM LEFT
     # corner of the usable rectangle (x along the length, y up). The
     # stone usually reaches past the usable rectangle, so values can be
@@ -143,6 +151,9 @@ class PlacedPiece(_Out):
     # How far the piece reaches past the usable rectangle (0 = inside).
     outside_usable_mm: float = 0.0
     needs_approval: bool = False
+    # How far the piece was moved from where it was drawn, to make room
+    # for the blade between touching pieces: [dx, dy] in mm.
+    moved_mm: Optional[tuple[float, float]] = None
     flags: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
@@ -156,6 +167,10 @@ class Cut(_Out):
     length_mm: float
     blade_width_mm: float
     edge_to_edge: bool = False
+    # Only when pieces may be moved between cuts: the cut runs right
+    # through the part it is cutting, which earlier cuts separated from
+    # the rest of the slab. Such a cut has no run-out problem.
+    through_part: bool = False
     stops_inside_slab: bool = False
     shared: bool = False
     serves: list[str] = Field(default_factory=list)
@@ -181,6 +196,7 @@ class DefectOut(_Out):
     width_mm: float
     # False = a sticker marking a point; the damage size is not known.
     size_known: bool = True
+    polygon_mm: Optional[list[tuple[float, float]]] = None
 
 
 class SlabPlan(_Out):
@@ -193,6 +209,9 @@ class SlabPlan(_Out):
     status: Optional[SlabStatus] = None
     slab_group: Optional[str] = None
     plus_mark: bool = False
+    size_confirmed: bool = True
+    # True when the slab's size is not confirmed: measure it first.
+    needs_approval: bool = False
     stone_outline_mm: Optional[list[tuple[float, float]]] = None
     pieces: list[PlacedPiece] = Field(default_factory=list)
     cuts: list[Cut] = Field(default_factory=list)
@@ -231,6 +250,8 @@ class CheckReport(_Out):
     warnings: list[CheckIssue] = Field(default_factory=list)
     checks_run: list[str] = Field(default_factory=list)
     not_checked: list[str] = Field(default_factory=list)
+    # One line per kind of finding: what, how many, on which slabs.
+    summary: list[str] = Field(default_factory=list)
 
 
 class OptionFigures(_Out):
@@ -251,6 +272,7 @@ class OptionFigures(_Out):
     usable_area_used_pct: float = 0.0
     pieces_outside_usable: int = 0
     pieces_needing_approval: int = 0
+    slabs_needing_approval: int = 0
 
 
 class PlanOption(_Out):
@@ -260,8 +282,10 @@ class PlanOption(_Out):
     approved: bool = False
     # False = at least one piece reaches past the usable rectangle.
     stays_inside_usable: bool = True
-    # Why an option that goes outside is offered ("saves 1 slab", ...).
-    outside_usable_reason: str = ""
+    # True = at least one piece or slab in this option needs approval.
+    needs_approval: bool = False
+    # Why an option that needs approval is offered ("saves 1 slab", ...).
+    approval_reason: str = ""
     figures: OptionFigures = Field(default_factory=OptionFigures)
     slabs: list[SlabPlan] = Field(default_factory=list)
     unplaced: list[UnplacedPiece] = Field(default_factory=list)
@@ -297,6 +321,18 @@ class CutPlanCheckRequest(_In):
     # and figures) out again from the piece positions. Use this after the
     # designer has moved pieces.
     recompute_cuts: bool = False
+    # Plans drawn by hand have pieces touching. True (default) = pieces
+    # drawn 0 to one blade apart are treated as sharing one cut and are
+    # moved apart by the blade width where there is room.
+    spread_for_blade: bool = True
+
+
+class MovedPiece(_Out):
+    slab_id: str
+    code: str
+    instance: int
+    dx_mm: float
+    dy_mm: float
 
 
 class CutPlanCheckResponse(_Out):
@@ -306,6 +342,8 @@ class CutPlanCheckResponse(_Out):
     check: CheckReport
     plan: PlanOption
     cuts_were_derived: bool = False
+    # Pieces moved apart to make room for the blade, and how far.
+    moved_pieces: list[MovedPiece] = Field(default_factory=list)
     rules_used: CuttingRules
     unconfirmed_rules: list[str] = Field(default_factory=list)
     rules_not_checked: list[str] = Field(default_factory=list)
@@ -324,3 +362,7 @@ class CutPlanDxfRequest(_In):
     objective: Objective = "least_waste"
     include_png: bool = True
     project_name: str = ""
+    # The engine never approves anything. This says the designer has
+    # approved the plan in the OS. Without it every drawing says DRAFT.
+    approved: bool = False
+    spread_for_blade: bool = True

@@ -57,9 +57,12 @@ def plan_slab_positions(
         raise PiecesDoNotFitError(slab_id, piece_ids, "The slab has no known size.")
     usable_w = slab_width_mm - 2.0 * edge_trim_mm
     usable_h = slab_height_mm - 2.0 * edge_trim_mm
-    rules = CuttingRules().with_overrides({"edge_trim_mm": {
-        "value": edge_trim_mm, "status": "confirmed",
-    }})
+    # The old flow keeps its own numbers: its edge trim, and no allowance
+    # past the usable rectangle.
+    rules = CuttingRules().with_overrides({
+        "edge_trim_mm": {"value": edge_trim_mm, "status": "confirmed"},
+        "outside_usable_free_mm": {"value": 0.0, "status": "confirmed"},
+    })
     pieces: list[PieceSpec] = []
     for n, (pid, w, h) in enumerate(items, start=1):
         if 0 < w - usable_w <= size_tolerance_mm:

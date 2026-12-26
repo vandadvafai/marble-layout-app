@@ -20,21 +20,27 @@ def piece(code, length, width, instance=1, **kw) -> PieceSpec:
     return PieceSpec(code=code, instance=instance, length_mm=length, width_mm=width, **kw)
 
 
-def hcut(order, band_lo, x1, x2, slab_length=3000.0, blade=BLADE, shared=False) -> Cut:
-    """A hand-written horizontal cut whose blade band starts at ``band_lo``."""
+def hcut(order, band_lo, x1, x2, slab_length=3000.0, blade=BLADE, shared=False,
+         through=False) -> Cut:
+    """A hand-written horizontal cut whose blade band starts at ``band_lo``.
+    ``through`` marks a cut that runs right through the part it lies in
+    (only meaningful when pieces are moved between cuts)."""
     e2e = x1 <= 0 and x2 >= slab_length
     y = band_lo + blade / 2
     return Cut(order=order, orientation="horizontal", start_mm=(x1, y), end_mm=(x2, y),
                length_mm=x2 - x1, blade_width_mm=blade, edge_to_edge=e2e,
-               stops_inside_slab=not e2e, shared=shared)
+               through_part=through, stops_inside_slab=not (e2e or through),
+               shared=shared)
 
 
-def vcut(order, band_lo, y1, y2, slab_width=2000.0, blade=BLADE, shared=False) -> Cut:
+def vcut(order, band_lo, y1, y2, slab_width=2000.0, blade=BLADE, shared=False,
+         through=False) -> Cut:
     e2e = y1 <= 0 and y2 >= slab_width
     x = band_lo + blade / 2
     return Cut(order=order, orientation="vertical", start_mm=(x, y1), end_mm=(x, y2),
                length_mm=y2 - y1, blade_width_mm=blade, edge_to_edge=e2e,
-               stops_inside_slab=not e2e, shared=shared)
+               through_part=through, stops_inside_slab=not (e2e or through),
+               shared=shared)
 
 
 def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
@@ -65,12 +71,14 @@ def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
         used += p.length_mm * p.width_mm
     area = spec.length_mm * spec.width_mm
     shared = sum(1 for c in cuts if c.shared)
-    stops = sum(1 for c in cuts if not c.edge_to_edge)
+    stops = sum(1 for c in cuts if c.stops_inside_slab)
     n_out = sum(1 for p in pieces if p.outside_usable_mm > 0)
     n_app = sum(1 for p in pieces if p.needs_approval)
     usable = (spec.length_mm - 2 * trim) * (spec.width_mm - 2 * trim)
     sp = SlabPlan(slab_id=spec.slab_id, length_mm=spec.length_mm, width_mm=spec.width_mm,
                   ownership=spec.ownership, material=spec.material,
+                  size_confirmed=spec.size_confirmed,
+                  needs_approval=not spec.size_confirmed,
                   pieces=pieces, cuts=list(cuts), used_area_m2=used / 1e6,
                   usable_area_m2=usable / 1e6,
                   waste_pct=100 * (1 - used / area), shared_cuts=shared,
@@ -79,9 +87,11 @@ def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
     return PlanOption(
         objective="least_waste", slabs=[sp], unplaced=list(unplaced),
         stays_inside_usable=n_out == 0,
+        needs_approval=n_app > 0 or not spec.size_confirmed,
         figures=OptionFigures(pieces_placed=len(pieces), pieces_not_placed=len(unplaced),
                               slabs_used=1, cuts=len(cuts), shared_cuts=shared,
                               cuts_stopping_inside=stops, run_out_clashes=clashes,
                               pieces_outside_usable=n_out,
-                              pieces_needing_approval=n_app),
+                              pieces_needing_approval=n_app,
+                              slabs_needing_approval=0 if spec.size_confirmed else 1),
     )

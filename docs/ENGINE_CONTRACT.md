@@ -1,13 +1,34 @@
-# Cut-plan engine contract (v2)
+# Cut-plan engine contract (v3)
 
 This is the agreement between **AVANDAD OS** and the **marble layout engine**
 for cut plans. Plain language first, one full example at the end.
 
-Version 2 adds: slab status, slab groups, patterns, the real stone outline,
+Version 2 added: slab status, slab groups, patterns, the real stone outline,
 going past the usable area with approval, blue / resin defects, vein-locked
 pieces, real piece outlines, cut-whole pieces and the cutting tolerance. The
-blade run-out is now a warning. **A slab sent without a status is not used**,
+blade run-out became a warning. **A slab sent without a status is not used**,
 so a v1 request must add `status` to its slabs.
+
+**Version 3 (step 2) changes — read these if you built against v2:**
+
+- A defect's `x`, `y` is now the **centre** of the mark (it was the top-left
+  corner of its box). A defect may also be a `polygon`, and may have the
+  action `ask`.
+- A piece may reach **10 mm past the usable size on each side without
+  approval**, also on a slab sent without a stone outline
+  (`outside_usable_free_mm`, renamed from `outside_usable_no_approval_mm`).
+- The extra option that needs approval is now called `with_approval` (was
+  `outside_usable_area`) and its reason `approval_reason` (was
+  `outside_usable_reason`). Options and slabs carry `needs_approval`.
+- Slabs take `size_confirmed`. An unconfirmed slab is used, warned about and
+  marked `needs_approval`.
+- `pieces_can_be_moved_between_cuts: true` is supported. Cuts carry
+  `through_part`.
+- `/check` reads plans drawn by hand: missing fields are filled in, pieces
+  drawn touching are moved apart by the blade (`moved_pieces`, `moved_mm`), and
+  each problem is said once (`check.summary`).
+- `/dxf` writes **DRAFT** on every drawing unless the request says
+  `"approved": true`.
 
 ## What the engine does
 
@@ -39,9 +60,10 @@ time cannot affect each other.
 
 The conversion happens in exactly one file, `placement_engine/cutting/units.py`.
 
-- A defect's `x`, `y` with a size are the **top-left corner of the defect box**;
-  `length_cm` runs to the right and `width_cm` runs downwards. Without a size
-  they are **the point the sticker marks**.
+- A defect's `x`, `y` is the **centre of the mark**. With a size the defect is a
+  box centred there (`length_cm` along the slab length, `width_cm` along the
+  slab width). Without a size it is **the point the sticker marks**. A defect
+  `polygon` is a list of `[x, y]` points in the same fractions.
 - A piece `outline` is a list of `[x, y]` points in cm from the piece's own
   top-left corner, `y` down, inside its `length_cm` x `width_cm` box. Curves are
   sent as short straight segments (set `has_curved_edges`).
@@ -65,18 +87,31 @@ The conversion happens in exactly one file, `placement_engine/cutting/units.py`.
 | `slab_group` | Vein direction / pattern family, any text. See `required_group` on pieces. |
 | `outline_mm` | Optional. The **real stone edge**: `[x, y]` points in mm from the usable rectangle's bottom-left corner, `y` up. The stone usually reaches past the usable rectangle, so values can be negative. |
 | `plus_mark` | `true` adds a note to the slab. Nothing else. |
+| `size_confirmed` | Default `true`. `false` = the size was not measured: the slab is still used, **with a warning, and its plan is marked `needs_approval`**. A confirmed slab is opened first. |
 | `ownership` | `company` or `customer` — decides what happens to offcuts. |
 | `material` | `marble`, `granite`, `quartzite` or `other` — decides the minimum piece width warning. |
 | `finish` | Free text, passed through. |
-| `defects` | `id`, `type`, optional `action`, `x`, `y`, optional `length_cm`, `width_cm`. |
+| `defects` | `id`, `type`, optional `action`, `x`, `y`, optional `length_cm`, `width_cm`, optional `polygon`. |
 
 ### Defects
 
 | `type` | Meaning | What the engine does |
 |---|---|---|
-| `blue` | Broken, cannot be fixed. | **No piece is ever placed over it.** (`action: show` is ignored, with a warning.) |
+| `blue` | Broken, cannot be fixed. | **No piece is ever placed over it.** (`action: show` or `ask` is ignored, with a warning.) |
 | `resin` | Black or white sticker: can be repaired. | A piece may lie over it; the slab and the check report carry a **warning**. Send `action: avoid` to keep pieces off it. |
-| anything else | — | Follows `action`: `avoid` (the default) or `show`. |
+| anything else | — | Follows `action`: `avoid` (the default), `show` or `ask`. |
+
+| `action` | Meaning |
+|---|---|
+| `avoid` | Never under a piece. |
+| `show` | A piece may lie over it; a warning says so. |
+| `ask` | **Keep off it if possible.** If a piece can only be placed by using it, that plan is offered as the extra `with_approval` option and the piece is marked `needs_approval`. A plan that keeps off it always comes first, if one exists. |
+
+- `x`, `y` is the **centre** of the mark.
+- `polygon` gives the real shape of the damage, for a broken corner: three or
+  more `[x, y]` points in the same fractions as `x`, `y` (from the top left).
+  When given it replaces the box, and only the polygon itself is kept clear.
+  It comes back as `polygon_mm`.
 
 A sticker marks a **point**. If the size of the damage is not sent, the engine
 **says so and asks for it — it never guesses**: only the point itself is used
@@ -116,6 +151,10 @@ Damaged areas come from the defects and from the stone outline, nothing else.
 - A vein-locked piece that breaks a hard rule (off the stone, over a blue
   defect, overlapping another locked piece) is **reported as not placed with the
   reason. It is never moved.**
+- One exception, because designers draw pieces touching: **locked pieces drawn
+  closer than the blade are moved apart by the blade width** where there is
+  room. The piece says how far (`moved_mm`, with a warning); the checker allows
+  nothing more than that.
 
 ## Pattern
 
@@ -145,11 +184,11 @@ and therefore **not checked**.
 | `edge_trim_mm` | 0 | never_break | confirmed |
 | `blade_width_mm` | 3.5 | never_break | confirmed |
 | `run_out_mm` | 100 | **prefer (warning)** | unconfirmed |
-| `pieces_can_be_moved_between_cuts` | false | never_break | unconfirmed |
+| `pieces_can_be_moved_between_cuts` | false (**`true` is supported**) | never_break | unconfirmed |
 | `allow_rotation_90` | true | never_break | unconfirmed |
 | `cutting_tolerance_mm` | 3 | prefer | unconfirmed |
 | `max_outside_usable_mm` | not set | never_break | unconfirmed |
-| `outside_usable_no_approval_mm` | 10 | prefer | unconfirmed |
+| `outside_usable_free_mm` | 10 (each side) | prefer | unconfirmed |
 | `min_piece_side_mm` | not set | never_break | unconfirmed |
 | `max_cut_length_mm` | not set | never_break | unconfirmed |
 | `inside_corner_stop_mm` | 70 | prefer | unconfirmed |
@@ -169,6 +208,16 @@ and therefore **not checked**.
   slab and pieces under `check.warnings` (rule `run_out_clear`) and counted in
   `run_out_clashes` on the slab and on the option. To make it a hard rule again
   send `"rules": {"run_out_mm": {"value": 100, "kind": "never_break"}}`.
+- **The kind changes what the planner does.** With `prefer` it places every
+  piece it can, picks the plan with the fewest clashes among those, and lists
+  each clash. With `never_break` it never returns a clash, and leaves a piece
+  out (with the reason) rather than break the rule.
+- **Moving pieces between cuts** (`pieces_can_be_moved_between_cuts: true`). A
+  cut that runs right through the part of the slab it lies in separates that
+  part; the two halves are moved apart, so the blade has nothing to run into.
+  Such a cut has `through_part: true` and no run-out. The run-out still counts
+  for a cut that has to stop inside its part (an L-shaped or pinwheel layout).
+  The checker walks the cuts in order to verify each `through_part`.
 - **The cutting tolerance** (3 mm, from the drawing) is used only when sizes are
   **compared**: a piece up to 3 mm longer than the usable rectangle still fits,
   and a hand-edited piece up to 3 mm off its requested size passes with a
@@ -177,24 +226,51 @@ and therefore **not checked**.
   over 1200 x 600, otherwise `sample`. Customer stone is `return_to_customer`
   only if its **short** side is strictly over 200, otherwise `discard`.
 
-## Going past the usable area
+## Going past the usable area, and approval
 
 - **No piece may ever leave the stone outline.** That is an error everywhere.
-- **Without an outline, suggestions stay inside the usable rectangle.**
-- With an outline, a suggestion **may** go past the usable rectangle, but only
-  when that **places a piece that would not fit otherwise or saves a slab**.
-  Such a plan is returned as an extra option with objective
-  `outside_usable_area` and a plain `outside_usable_reason`. The first option
-  always stays fully inside, if such a plan exists.
-- Every piece outside carries `outside_usable_mm` (the distance) and, when it
-  needs it, `needs_approval: true`. **Up to 10 mm needs no approval** as long as
-  the piece stays on the stone (`outside_usable_no_approval_mm`).
+- **The free allowance.** A piece may reach up to `outside_usable_free_mm`
+  (10 mm) past the usable rectangle **on each side, with no approval**. With a
+  stone outline the allowance stops where the stone stops. **Without an outline
+  the engine stays inside the usable size plus the 10 mm**, and says that the
+  stone is taken to reach that far. Pieces go inside the usable rectangle
+  whenever they fit there. Set the rule to 0 to switch the allowance off.
+- **Going further needs approval** and is only ever a suggestion. It is only
+  possible on a slab with a stone outline, and only offered when it **places a
+  piece that would not fit otherwise or saves a slab**. It comes back as an
+  extra option with objective `with_approval`, `needs_approval: true` and a
+  plain `approval_reason`. **An option without it comes first, if one exists.**
+- The same goes for a piece over a defect marked `ask`.
+- Every piece outside carries `outside_usable_mm` (the distance) and the flag
+  `outside_usable`; a piece that needs approval also has `needs_approval: true`.
 - `max_outside_usable_mm` caps how far a piece may go. It is not set by default,
   so only the stone limits it.
 - In a **hand-edited plan** a piece past the usable rectangle is a **warning with
-  the distance in mm**, not an error. Without an outline the warning says the
-  engine cannot tell whether the piece is on the stone, and the piece needs
-  approval.
+  the distance in mm**, not an error. Past the allowance it must be marked
+  `needs_approval`; without an outline the warning says the engine cannot tell
+  whether the piece is on the stone.
+- A slab with `size_confirmed: false` makes its slab plan `needs_approval`.
+
+## Plans drawn by hand
+
+Designers draw pieces touching, with no blade gap. `/check` is built for that:
+
+- The plan may leave out what the request already says: slab sizes, piece
+  `instance` numbers, piece sizes, outlines and all cuts. A piece needs its
+  `code`, `x_mm`, `y_mm` and, if turned, `rotation_deg`.
+- **Pieces drawn 0 to one blade apart share one cut.** They are moved apart by
+  the blade width, along the slab length first and then along the width, **if
+  there is room** (inside the stone, or the usable size plus the allowance).
+  `moved_pieces` lists how far each piece moved; the returned plan has the new
+  positions and `moved_mm` on each moved piece. Pieces further apart than the
+  blade are left alone. Where there is no room, nothing on that row is moved
+  and one error says how many mm are missing. Send `"spread_for_blade": false`
+  to switch this off.
+- **One problem is reported once.** Findings of the same kind on the same slab
+  become one line with a count and every piece involved. `check.summary` gives
+  one line per kind of finding for the whole plan. Where the engine worked out
+  the cuts itself, "this side has no cut" is not repeated next to the overlap
+  or blade-gap that causes it.
 
 ## What comes back
 
@@ -202,8 +278,8 @@ and therefore **not checked**.
 
 | Objective | Order of preference (fewest pieces left out always comes first) |
 |---|---|
-| `least_waste` | fewest slabs, then fewest run-out clashes, then least scrap |
-| `outside_usable_area` | only present when going outside places more pieces or saves a slab |
+| `least_waste` | fewest slabs, then fewest pieces past the usable size, then fewest run-out clashes, then least scrap |
+| `with_approval` | only present when accepting what needs approval places more pieces or saves a slab; always listed second |
 | `largest_offcut` | no run-out clashes first, then the biggest single leftover |
 | `fewest_cuts` | no run-out clashes first, then the fewest cuts |
 
@@ -211,7 +287,8 @@ So the first option uses the fewest slabs, and the others show what a
 clash-free plan costs. Identical plans are merged (`also_best_for`). The same
 input always gives the same output.
 
-Per option: `approved` (always false), `stays_inside_usable`, `figures`, the
+Per option: `approved` (always false), `needs_approval` (a piece or a slab in
+it needs approval), `approval_reason`, `stays_inside_usable`, `figures`, the
 `slabs`, the pieces that were `unplaced` (each with a plain `reason` — a piece
 is **never dropped and never made smaller**), `unused_slab_ids`, and the
 `check` report.
@@ -220,11 +297,12 @@ is **never dropped and never made smaller**), `unused_slab_ids`, and the
 `usable_area_m2`, **`usable_area_used_pct`**, `waste_pct`, `scrap_area_m2`,
 `largest_offcut_m2`, `cuts`, **`shared_cuts`**, **`cuts_stopping_inside`**,
 `total_cut_length_m`, **`run_out_clashes`**, **`pieces_outside_usable`**,
-`pieces_needing_approval`.
+`pieces_needing_approval`, `slabs_needing_approval`.
 
-Per slab: `status`, `slab_group`, `plus_mark`, `stone_outline_mm`, the placed
-`pieces`, the ordered `cuts` (start, end, `edge_to_edge`, `stops_inside_slab`,
-`shared`, which pieces each cut `serves`), the `offcuts` with their
+Per slab: `status`, `slab_group`, `plus_mark`, `size_confirmed`,
+`needs_approval`, `stone_outline_mm`, the placed `pieces`, the ordered `cuts`
+(start, end, `edge_to_edge`, `through_part`, `stops_inside_slab`, `shared`,
+which pieces each cut `serves`), the `offcuts` with their
 classification, the `defects`, `run_out_clashes`, `pieces_outside_usable`, and
 `warnings`.
 
@@ -240,16 +318,18 @@ pieces so cuts, offcuts and figures are worked out again).
 |---|---|
 | `every_piece_once` | a piece is missing, doubled, or left out without a reason |
 | `slab_status` | a slab that is not cleared is cut (warning for `cracked_ok`) |
+| `slab_size` | **warning** when a slab's size is not confirmed; error if that slab is not marked `needs_approval` |
 | `slab_assignment`, `slab_group`, `pattern` | a piece is on the wrong slab, on a slab of the wrong group, or given a slab under `fixed` |
-| `vein_locked` | a locked piece has moved or turned |
+| `vein_locked` | a locked piece has moved or turned (other than the reported move for the blade) |
 | `sizes_unchanged` | a piece changed size, shape or turned where it may not (warning inside the cutting tolerance) |
 | `on_stone` | a piece leaves the stone outline |
-| `outside_usable` | **warning** with the distance; error if not marked as needing approval, or past `max_outside_usable_mm` |
+| `outside_usable` | **warning** with the distance; error past `max_outside_usable_mm` |
+| `needs_approval` | a piece past the free allowance or over an `ask` defect is not marked, a piece is marked without reason, or the option's own mark is wrong |
 | `no_overlap`, `blade_gap` | outlines overlap, or are closer than the blade |
-| `avoid_defects` | a piece lies over a blue / avoid defect (warning for resin) |
+| `avoid_defects` | a piece lies over a blue / avoid defect (warning for resin and for `ask`); boxes, polygons and points |
 | `cuts_cover_pieces`, `cuts_clear_of_pieces` | a sawn side has no cut, or a cut goes through a piece |
 | `run_out_clear` | the collision rule — **warning by default**, counted per slab |
-| `edge_to_edge_claims`, `offcuts`, `figures` | a claim does not match the geometry |
+| `edge_to_edge_claims`, `offcuts`, `figures` | a claim does not match the geometry (including `through_part`) |
 | `approved` | a plan claims to be approved |
 
 `not_checked` lists what was not verified: rules that are not set,
@@ -261,10 +341,16 @@ are on the stone for slabs sent without an outline.
 `/dxf` returns a ZIP and **refuses (409)** unless the plan passes the check,
 naming the slabs and pieces in the way.
 
+**Every drawing says DRAFT** — a large stamp across the DXF (layer `DRAFT`) and
+the PNG, and "DRAFT - not approved" in the title — **unless the request carries
+`"approved": true`**. That flag is the OS saying the designer approved the
+plan; `approved` inside the plan itself does not count, and the engine's own
+answers still say `approved: false`.
+
 - `slab_NN_<slab_id>.dxf` — one per slab, drawn once with all its pieces, in mm.
   Layers: `SLAB_BOUNDARY`, `SLAB_USABLE_AREA`, `CUT_PIECES`, `DIMENSIONS`,
-  `LABELS` (the existing names) plus `CUT_LINES`, `DEFECTS`, `OFFCUTS` and
-  `STONE_OUTLINE`.
+  `LABELS` (the existing names) plus `CUT_LINES`, `DEFECTS`, `OFFCUTS`,
+  `STONE_OUTLINE` and `DRAFT`.
 - `cut_table.csv` — one row per piece, for the operator to type in: `slab_id`,
   `serial`, `code`, `instance`, `length_mm`, `width_mm`, `x_mm`, `y_mm`,
   `rotation_deg`, `shape`, `flags`, `outside_usable_mm`, `needs_approval`,
@@ -289,16 +375,18 @@ one 120 x 30 cm piece pinned to the slab that must not be turned. `max_options`
 is 1 here to keep the answer short.
 
 More samples, with drawings, are in `examples/cut_plans/`: `1_simple`,
-`2_with_defects` (blue, resin and a sticker with no size), `3_piece_does_not_fit`
-and `4_vein_locked_and_stone_outline` (locked pieces, a stone outline, a slab
-that is not cleared, and an option that goes past the usable area and needs
-approval). Regenerate them with `python scripts/make_cut_plan_examples.py`.
+`2_with_defects`, `3_piece_does_not_fit`
+(blue, resin, a sticker with no size, an `ask` mark and a broken-corner
+polygon), `4_vein_locked_and_stone_outline` (locked pieces, a stone outline, a
+slab that is not cleared, and an option that goes past the usable area and
+needs approval) and `5_hand_drawn_plan_check` (a plan drawn touching, sent to
+`/check`). Regenerate them with `python scripts/make_cut_plan_examples.py`.
 
 ### Request — `POST /api/v1/cut-plans`
 
 ```json
 {
-  "contract_version": "2",
+  "contract_version": "3",
   "pattern": "random",
   "slabs": [
     {
@@ -316,8 +404,8 @@ approval). Regenerate them with `python scripts/make_cut_plan_examples.py`.
         {
           "id": "def-1",
           "type": "blue",
-          "x": 0.8,
-          "y": 0.1,
+          "x": 0.85,
+          "y": 0.15,
           "length_cm": 20,
           "width_cm": 15
         }
@@ -351,13 +439,15 @@ Things to notice: `approved` is `false` on the response and on the option; the
 pinned piece `RS-02#1` is in the corner; the two `ST-01` pieces are stacked
 exactly one blade (3.5 mm) apart and share cut 4; `ST-01#1` starts 100 mm above
 `RS-02#1` because the two are not the same length, so the blade has its run-out
-and `run_out_clashes` is 0; the big offcut is flagged `contains_defect` because
-the blue defect lies in it.
+and `run_out_clashes` is 0; the defect's `x`, `y` (0.85, 0.15) is its **centre**,
+so its 200 x 150 mm box comes back at x 2450, y 1625; the big offcut is
+flagged `contains_defect` because the blue defect lies in it; nothing needs
+approval (`needs_approval: false`).
 
 ```json
 {
-  "contract_version": "2",
-  "engine_version": "0.1.39",
+  "contract_version": "3",
+  "engine_version": "0.1.40",
   "units": "mm, origin bottom-left of the slab, x along the slab length",
   "approved": false,
   "pattern": "random",
@@ -369,7 +459,8 @@ the blue defect lies in it.
       ],
       "approved": false,
       "stays_inside_usable": true,
-      "outside_usable_reason": "",
+      "needs_approval": false,
+      "approval_reason": "",
       "figures": {
         "pieces_placed": 3,
         "pieces_not_placed": 0,
@@ -387,7 +478,8 @@ the blue defect lies in it.
         "usable_area_m2": 6.0,
         "usable_area_used_pct": 22.67,
         "pieces_outside_usable": 0,
-        "pieces_needing_approval": 0
+        "pieces_needing_approval": 0,
+        "slabs_needing_approval": 0
       },
       "slabs": [
         {
@@ -400,6 +492,8 @@ the blue defect lies in it.
           "status": "ok_to_cut",
           "slab_group": "vein-A",
           "plus_mark": false,
+          "size_confirmed": true,
+          "needs_approval": false,
           "stone_outline_mm": null,
           "pieces": [
             {
@@ -415,6 +509,7 @@ the blue defect lies in it.
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -431,6 +526,7 @@ the blue defect lies in it.
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             },
@@ -447,6 +543,7 @@ the blue defect lies in it.
               "vein_locked": false,
               "outside_usable_mm": 0.0,
               "needs_approval": false,
+              "moved_mm": null,
               "flags": [],
               "warnings": []
             }
@@ -466,6 +563,7 @@ the blue defect lies in it.
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": false,
               "serves": [
@@ -486,6 +584,7 @@ the blue defect lies in it.
               "length_mm": 3000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": true,
+              "through_part": false,
               "stops_inside_slab": false,
               "shared": false,
               "serves": [
@@ -506,6 +605,7 @@ the blue defect lies in it.
               "length_mm": 1600.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": true,
               "serves": [
@@ -527,6 +627,7 @@ the blue defect lies in it.
               "length_mm": 1000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": true,
               "serves": [
@@ -548,6 +649,7 @@ the blue defect lies in it.
               "length_mm": 1000.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": false,
               "serves": [
@@ -568,6 +670,7 @@ the blue defect lies in it.
               "length_mm": 300.0,
               "blade_width_mm": 3.5,
               "edge_to_edge": false,
+              "through_part": false,
               "stops_inside_slab": true,
               "shared": false,
               "serves": [
@@ -663,11 +766,12 @@ the blue defect lies in it.
               "id": "def-1",
               "type": "blue",
               "action": "avoid",
-              "x_mm": 2400.0,
-              "y_mm": 1650.0,
+              "x_mm": 2450.0,
+              "y_mm": 1625.0,
               "length_mm": 200.0,
               "width_mm": 150.0,
-              "size_known": true
+              "size_known": true,
+              "polygon_mm": null
             }
           ],
           "used_area_m2": 1.36,
@@ -689,6 +793,7 @@ the blue defect lies in it.
         "checks_run": [
           "every_piece_once",
           "slab_status",
+          "slab_size",
           "slab_assignment",
           "slab_group",
           "pattern",
@@ -696,6 +801,7 @@ the blue defect lies in it.
           "sizes_unchanged",
           "on_stone",
           "outside_usable",
+          "needs_approval",
           "no_overlap",
           "blade_gap",
           "avoid_defects",
@@ -716,7 +822,8 @@ the blue defect lies in it.
           "manufacturability of non-rectangular outlines (inside corners, curves)",
           "blade run-out along the edges of pieces that are cut from a DXF outline",
           "whether a piece is on the stone, for slabs sent without a stone outline"
-        ]
+        ],
+        "summary": []
       }
     }
   ],
@@ -746,7 +853,7 @@ the blue defect lies in it.
       "unit": "yes/no",
       "kind": "never_break",
       "status": "unconfirmed",
-      "note": "Pieces stay where they are until the whole slab is finished.",
+      "note": "False: pieces stay where they are until the whole slab is finished, so a cut that stops inside the slab needs its run-out clear. True: after a cut that runs right through a part, the two parts are moved apart and each is cut on its own; such a cut has no run-out problem.",
       "value": false
     },
     "allow_rotation_90": {
@@ -841,11 +948,11 @@ the blue defect lies in it.
       "note": "How far a piece may reach past the usable rectangle. Not set = limited only by the stone outline. A piece never leaves the stone outline, whatever this says.",
       "value": null
     },
-    "outside_usable_no_approval_mm": {
+    "outside_usable_free_mm": {
       "unit": "mm",
       "kind": "prefer",
       "status": "unconfirmed",
-      "note": "A piece that reaches past the usable rectangle by no more than this needs no approval, provided the stone outline is known and the piece stays on the stone.",
+      "note": "On each side, a piece may reach this far past the usable rectangle without approval. It must stay on the stone: with a stone outline that is checked; without one the stone is taken to reach this far. Going further is only ever a suggestion that needs approval.",
       "value": 10.0
     }
   },
@@ -862,7 +969,7 @@ the blue defect lies in it.
     "min_offcut_listed_mm",
     "cutting_tolerance_mm",
     "max_outside_usable_mm",
-    "outside_usable_no_approval_mm"
+    "outside_usable_free_mm"
   ],
   "rules_not_checked": [
     "min_piece_side_mm",
@@ -878,6 +985,7 @@ the blue defect lies in it.
     "Neighbouring pieces are separated by the blade only: no joint and no extra gap.",
     "A piece with an outline is kept to that outline and cut from the DXF, unless cut_whole is true: then its full rectangle is sawn out and the outline is shaped later. Outlines are not checked for manufacturability.",
     "Blade run-out clashes are warnings (counted per slab) while the run_out_mm rule is of kind 'prefer'; set its kind to 'never_break' to make them errors.",
+    "A piece may reach up to outside_usable_free_mm past the usable rectangle on each side without approval. Anything marked needs_approval is offered only when it saves a slab or places a piece that would not fit otherwise.",
     "Cut start and end points are the centre line of the blade."
   ]
 }

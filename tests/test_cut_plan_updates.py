@@ -108,10 +108,16 @@ def test_pieces_sharing_a_cut_are_exactly_one_blade_apart():
     assert option.check.passed and not option.unplaced
     a, b = sorted(option.slabs[0].pieces, key=lambda p: p.x_mm)
     assert b.x_mm - (a.x_mm + a.length_mm) == pytest.approx(3.5)
-    # 1 mm narrower and the second piece no longer fits: nothing but the
-    # blade may be squeezed.
-    (short, *_) = suggest_cut_plans([slab("TIGHT", 2002.5 - 3.5, 500.0)], pcs, RULES)
+    # 1 mm narrower and the second piece no longer fits inside the usable
+    # size: nothing but the blade may be squeezed.
+    no_allowance = RULES.with_overrides({"outside_usable_free_mm": 0})
+    (short, *_) = suggest_cut_plans([slab("TIGHT", 2002.5 - 3.5, 500.0)], pcs, no_allowance)
     assert len(short.unplaced) == 1
+    # With the 10 mm allowance (STEP 2 A3) it fits, the blade gap intact.
+    (eased, *_) = suggest_cut_plans([slab("TIGHT", 2002.5 - 3.5, 500.0)], pcs, RULES)
+    assert eased.check.passed and not eased.unplaced and not eased.needs_approval
+    a, b = sorted(eased.slabs[0].pieces, key=lambda p: p.x_mm)
+    assert b.x_mm - (a.x_mm + a.length_mm) == pytest.approx(3.5)
 
 
 # ---------------------------------------------------------------------------
@@ -223,10 +229,30 @@ def test_missing_status_is_said_in_the_response():
 # ---------------------------------------------------------------------------
 
 
-def test_without_an_outline_suggestions_stay_inside_the_usable_rectangle():
-    (option, *_) = suggest_cut_plans([slab()], [piece("LONG", 3010, 500, can_rotate=False)], RULES)
-    assert option.check.passed and option.stays_inside_usable
-    assert option.unplaced and "larger than" in option.unplaced[0].reason
+def test_without_an_outline_suggestions_stay_inside_the_usable_size_plus_10_mm():
+    """STEP 2 A3 / B1: without a stone outline a piece may reach up to
+    10 mm past the usable size on each side, no approval needed - and
+    never further."""
+    options = suggest_cut_plans([slab()], [piece("LONG", 3010, 500, can_rotate=False)], RULES)
+    _all_pass(options)
+    option = options[0]
+    assert not option.unplaced and not option.needs_approval
+    (p,) = option.slabs[0].pieces
+    assert p.outside_usable_mm == 5.0 and not p.needs_approval      # 5 mm each side
+    assert "outside_usable" in p.flags and not option.stays_inside_usable
+    assert any("allowance" in w and "no approval" in w for w in p.warnings)
+    assert all(o.objective != "with_approval" for o in options)
+
+    options = suggest_cut_plans([slab()], [piece("LONG", 3030, 500, can_rotate=False)], RULES)
+    _all_pass(options)
+    assert all(o.unplaced and not o.needs_approval for o in options)
+    reason = options[0].unplaced[0].reason
+    assert "larger than" in reason and "10 mm" in reason
+
+    # The allowance is a setting: 0 switches it off.
+    none = RULES.with_overrides({"outside_usable_free_mm": 0})
+    (option, *_) = suggest_cut_plans([slab()], [piece("LONG", 3010, 500, can_rotate=False)], none)
+    assert option.check.passed and option.stays_inside_usable and option.unplaced
 
 
 def test_cutting_tolerance_is_used_to_compare_sizes_never_to_shrink():
@@ -245,8 +271,9 @@ def test_going_outside_places_a_piece_that_would_not_fit_and_needs_approval():
     _all_pass(options)
     inside, outside = options[0], options[1]
     assert inside.stays_inside_usable and len(inside.unplaced) == 1
-    assert outside.objective == "outside_usable_area" and not outside.stays_inside_usable
-    assert "places 1 more piece" in outside.outside_usable_reason
+    assert outside.objective == "with_approval" and not outside.stays_inside_usable
+    assert not inside.needs_approval and outside.needs_approval
+    assert "places 1 more piece" in outside.approval_reason
     (p,) = outside.slabs[0].pieces
     assert 10 < p.outside_usable_mm <= 30.0
     assert p.needs_approval and "needs_approval" in p.flags
@@ -259,16 +286,20 @@ def test_up_to_10_mm_outside_needs_no_approval_when_the_piece_stays_on_the_stone
     s = slab("STONE", outline=STONE)
     options = suggest_cut_plans([s], [piece("LONG", 3008, 500, can_rotate=False)], RULES)
     _all_pass(options)
-    outside = next(o for o in options if o.objective == "outside_usable_area")
+    outside = options[0]                    # an ordinary option: no approval
+    assert outside.objective == "least_waste" and not outside.needs_approval
     (p,) = outside.slabs[0].pieces
     assert 3.0 < p.outside_usable_mm <= 10.0
     assert not p.needs_approval and "outside_usable" in p.flags
+    assert any("stays on the stone" in w for w in p.warnings)
     assert outside.figures.pieces_outside_usable == 1
     assert outside.figures.pieces_needing_approval == 0
     # The allowance is a setting.
-    strict = RULES.with_overrides({"outside_usable_no_approval_mm": 5})
+    strict = RULES.with_overrides({"outside_usable_free_mm": 2})
     options = suggest_cut_plans([s], [piece("LONG", 3008, 500, can_rotate=False)], strict)
-    outside = next(o for o in options if o.objective == "outside_usable_area")
+    _all_pass(options)
+    assert options[0].unplaced and not options[0].needs_approval
+    outside = next(o for o in options if o.objective == "with_approval")
     assert outside.slabs[0].pieces[0].needs_approval
 
 
@@ -289,8 +320,9 @@ def test_going_outside_is_offered_when_it_saves_a_slab_and_one_option_stays_insi
     options = suggest_cut_plans(slabs, pcs, RULES)
     _all_pass(options)
     assert options[0].stays_inside_usable and options[0].figures.slabs_used == 2
-    outside = next(o for o in options if o.objective == "outside_usable_area")
-    assert outside.figures.slabs_used == 1 and "saves 1 slab" in outside.outside_usable_reason
+    assert not options[0].needs_approval
+    outside = next(o for o in options if o.objective == "with_approval")
+    assert outside.figures.slabs_used == 1 and "saves 1 slab" in outside.approval_reason
     # plus_mark no longer blocks it: it is a note only (UPDATE 4.3).
     assert any("plus mark" in w for w in outside.slabs[0].warnings)
 
@@ -625,12 +657,15 @@ def test_random_jobs_with_every_new_rule_always_pass_the_independent_checker():
                     if spec.slab_id is not None:
                         assert sp.slab_id == spec.slab_id, n
                     if spec.vein_locked:
-                        assert (p.x_mm, p.y_mm, p.rotation_deg) == (
+                        dx, dy = p.moved_mm or (0.0, 0.0)
+                        assert (round(p.x_mm - dx, 2), round(p.y_mm - dy, 2),
+                                p.rotation_deg) == (
                             spec.locked_x, spec.locked_y, spec.locked_rotation), n
                     if by_id[sp.slab_id].outline is None and not spec.vein_locked:
                         assert not p.needs_approval, n       # never suggested outside
         if n % 25 == 0:
             again = suggest_cut_plans(slabs, pieces, rules, pattern=pattern)
             assert [o.model_dump() for o in again] == [o.model_dump() for o in options]
-        assert options[0].stays_inside_usable or not any(
-            o.stays_inside_usable for o in options), n
+        # One option without anything to approve comes first, if any.
+        assert not options[0].needs_approval or all(
+            o.needs_approval for o in options), n

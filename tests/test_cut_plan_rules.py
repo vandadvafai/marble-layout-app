@@ -99,8 +99,11 @@ def test_update_3_and_4_settings():
     r = CuttingRules()
     assert (r.cutting_tolerance_mm.value, r.cutting_tolerance_mm.status) == (3.0, "unconfirmed")
     assert (r.max_outside_usable_mm.value, r.max_outside_usable_mm.status) == (None, "unconfirmed")
-    assert (r.outside_usable_no_approval_mm.value, r.outside_usable_no_approval_mm.status) == (
+    assert (r.outside_usable_free_mm.value, r.outside_usable_free_mm.status) == (
         10.0, "unconfirmed")
+    assert r.free_outside == 10.0
+    # A hard cap on going outside also caps the free allowance.
+    assert r.with_overrides({"max_outside_usable_mm": 4}).free_outside == 4.0
     assert "max_outside_usable_mm" in r.not_checked()
-    for name in ("cutting_tolerance_mm", "max_outside_usable_mm", "outside_usable_no_approval_mm"):
+    for name in ("cutting_tolerance_mm", "max_outside_usable_mm", "outside_usable_free_mm"):
         assert name in r.unconfirmed()

@@ -5,7 +5,10 @@
 Each job folder gets: ``request.json`` (what AVANDAD OS would send),
 ``response.json`` (what the engine answers) and, for the first option,
 one DXF + one PNG per slab and ``cut_table.csv``. Every serial, id and
-size is made up.
+size is made up. The drawings say DRAFT: nobody has approved them.
+
+The last job, ``5_hand_drawn_plan_check``, is a plan drawn by hand
+(pieces touching, no cuts) sent to ``/check``.
 """
 from __future__ import annotations
 
@@ -18,7 +21,10 @@ sys.path.insert(0, str(ROOT))
 
 from placement_engine.cutting import service  # noqa: E402
 from placement_engine.cutting.plan_export import export_files  # noqa: E402
-from placement_engine.cutting.plan_models import CutPlanRequest  # noqa: E402
+from placement_engine.cutting.plan_models import (  # noqa: E402
+    CutPlanCheckRequest,
+    CutPlanRequest,
+)
 
 OUT = ROOT / "examples" / "cut_plans"
 
@@ -50,6 +56,13 @@ JOBS: dict[str, dict] = {
                  "x": 0.60, "y": 0.10, "length_cm": 30, "width_cm": 30},
                 # A resin sticker: a point, damage size not known.
                 {"id": "def-3", "type": "resin", "x": 0.30, "y": 0.85},
+                # "ask": keep off it if possible, otherwise use it and
+                # mark the piece as needing approval.
+                {"id": "def-5", "type": "vein mark", "action": "ask",
+                 "x": 0.45, "y": 0.50, "length_cm": 12, "width_cm": 12},
+                # A broken corner, as a polygon (bottom right).
+                {"id": "def-6", "type": "blue",
+                 "polygon": [[0.90, 1.0], [1.0, 1.0], [1.0, 0.80]]},
                 # No position at all: reported, never guessed.
                 {"id": "def-4", "type": "blue"},
             ],
@@ -121,6 +134,56 @@ JOBS: dict[str, dict] = {
 }
 
 
+# A plan as a designer draws it: pieces touching, no blade gap, no cuts,
+# no instance numbers. Sent to /check.
+HAND_DRAWN = {
+    "slabs": [
+        {"slab_id": "os-slab-5001", "serial": "DEMO-0005-01",
+         "length_cm": 300, "width_cm": 200, "ownership": "company",
+         "material": "marble", "status": "ok_to_cut"},
+        {"slab_id": "os-slab-5002", "serial": "DEMO-0005-02",
+         "length_cm": 300, "width_cm": 200, "ownership": "company",
+         "material": "marble", "status": "ok_to_cut", "size_confirmed": False},
+    ],
+    "pieces": [
+        {"code": "W-51", "quantity": 6, "length_cm": 100, "width_cm": 50},
+        {"code": "N-52", "quantity": 4, "length_cm": 140, "width_cm": 90},
+    ],
+    "plan": {"slabs": [
+        {"slab_id": "os-slab-5001", "pieces": [
+            {"code": "W-51", "x_mm": x * 1000, "y_mm": y * 500}
+            for y in range(2) for x in range(3)]},
+        {"slab_id": "os-slab-5002", "pieces": [
+            {"code": "N-52", "x_mm": x * 1400, "y_mm": y * 900}
+            for y in range(2) for x in range(2)]},
+    ]},
+}
+
+
+def hand_drawn() -> None:
+    name = "5_hand_drawn_plan_check"
+    folder = OUT / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.iterdir():
+        old.unlink()
+    response = service.check(CutPlanCheckRequest.model_validate(HAND_DRAWN))
+    (folder / "request.json").write_text(
+        json.dumps(HAND_DRAWN, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (folder / "response.json").write_text(
+        json.dumps(response.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8")
+    assert response.check.passed and not response.approved, name
+    for filename, content in export_files(response.plan, response.rules_used):
+        (folder / filename).write_bytes(content)
+    print(
+        f"{name}: check passed = {response.check.passed}; "
+        f"{len(response.moved_pieces)} piece(s) moved apart for the blade; "
+        f"{len(response.check.warnings)} warning line(s)"
+    )
+    for line in response.check.summary:
+        print(f"    {line}")
+
+
 def main() -> None:
     for name, body in JOBS.items():
         folder = OUT / name
@@ -134,10 +197,10 @@ def main() -> None:
         (folder / "response.json").write_text(
             json.dumps(response.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8")
-        # Export the first option, or the one that goes past the usable
-        # area when the job has one (to show the approval flags).
+        # Export the first option, or the one that needs approval when
+        # the job has one (to show the approval flags).
         option = next(
-            (o for o in response.options if o.objective == "outside_usable_area"),
+            (o for o in response.options if o.objective == "with_approval"),
             response.options[0],
         )
         assert all(o.check and o.check.passed for o in response.options), name
@@ -151,10 +214,12 @@ def main() -> None:
             f"waste {fig.waste_pct}%, {fig.cuts} cuts "
             f"({fig.shared_cuts} shared, {fig.cuts_stopping_inside} stop inside), "
             f"{fig.run_out_clashes} run-out clash(es), "
-            f"{fig.pieces_outside_usable} outside the usable area"
+            f"{fig.pieces_outside_usable} outside the usable area, "
+            f"{fig.pieces_needing_approval} need approval"
         )
         for u in option.unplaced:
             print(f"    not placed {u.code}#{u.instance}: {u.reason}")
+    hand_drawn()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,907 @@
+{
+  "contract_version": "3",
+  "engine_version": "0.1.40",
+  "approved": false,
+  "check": {
+    "passed": true,
+    "errors": [],
+    "warnings": [
+      {
+        "rule": "outside_usable",
+        "slab_id": "os-slab-5001",
+        "pieces": [
+          "W-51#3",
+          "W-51#6"
+        ],
+        "message": "Piece W-51#3 reaches 7.0 mm past the usable area of slab 'os-slab-5001' (3000 x 2000 mm): within the 10 mm allowance, so no approval is needed. (The stone outline was not sent: the stone is taken to reach that far.) (+1 more of this kind on this slab)"
+      },
+      {
+        "rule": "slab_size",
+        "slab_id": "os-slab-5002",
+        "pieces": [],
+        "message": "Slab 'os-slab-5002': its size is not confirmed. Measure it before cutting; the plan for this slab needs approval."
+      }
+    ],
+    "checks_run": [
+      "every_piece_once",
+      "slab_status",
+      "slab_size",
+      "slab_assignment",
+      "slab_group",
+      "pattern",
+      "vein_locked",
+      "sizes_unchanged",
+      "on_stone",
+      "outside_usable",
+      "needs_approval",
+      "no_overlap",
+      "blade_gap",
+      "avoid_defects",
+      "cuts_cover_pieces",
+      "cuts_clear_of_pieces",
+      "run_out_clear",
+      "edge_to_edge_claims",
+      "offcuts",
+      "figures",
+      "approved"
+    ],
+    "not_checked": [
+      "min_piece_side_mm",
+      "max_cut_length_mm",
+      "min_piece_width_by_material_mm.marble",
+      "min_piece_width_by_material_mm.other",
+      "max_outside_usable_mm",
+      "manufacturability of non-rectangular outlines (inside corners, curves)",
+      "blade run-out along the edges of pieces that are cut from a DXF outline",
+      "whether a piece is on the stone, for slabs sent without a stone outline"
+    ],
+    "summary": [
+      "warning: 2 x piece(s) past the usable area on 1 slab(s): os-slab-5001.",
+      "warning: 1 x slab(s) whose size is not confirmed on 1 slab(s): os-slab-5002."
+    ]
+  },
+  "plan": {
+    "objective": "least_waste",
+    "also_best_for": [],
+    "approved": false,
+    "stays_inside_usable": false,
+    "needs_approval": true,
+    "approval_reason": "",
+    "figures": {
+      "pieces_placed": 10,
+      "pieces_not_placed": 0,
+      "slabs_used": 2,
+      "used_area_m2": 8.04,
+      "slab_area_m2": 12.0,
+      "waste_pct": 33.0,
+      "scrap_area_m2": 3.96,
+      "largest_offcut_m2": 0.993,
+      "cuts": 8,
+      "shared_cuts": 8,
+      "cuts_stopping_inside": 0,
+      "total_cut_length_m": 20.0,
+      "run_out_clashes": 0,
+      "usable_area_m2": 12.0,
+      "usable_area_used_pct": 67.0,
+      "pieces_outside_usable": 2,
+      "pieces_needing_approval": 0,
+      "slabs_needing_approval": 1
+    },
+    "slabs": [
+      {
+        "slab_id": "os-slab-5001",
+        "serial": "DEMO-0005-01",
+        "length_mm": 3000.0,
+        "width_mm": 2000.0,
+        "ownership": "company",
+        "material": "marble",
+        "status": "ok_to_cut",
+        "slab_group": null,
+        "plus_mark": false,
+        "size_confirmed": true,
+        "needs_approval": false,
+        "stone_outline_mm": null,
+        "pieces": [
+          {
+            "code": "W-51",
+            "instance": 1,
+            "x_mm": 0.0,
+            "y_mm": 0.0,
+            "length_mm": 1000.0,
+            "width_mm": 500.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 0.0,
+            "needs_approval": false,
+            "moved_mm": null,
+            "flags": [],
+            "warnings": []
+          },
+          {
+            "code": "W-51",
+            "instance": 2,
+            "x_mm": 1003.5,
+            "y_mm": 0.0,
+            "length_mm": 1000.0,
+            "width_mm": 500.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 0.0,
+            "needs_approval": false,
+            "moved_mm": [
+              3.5,
+              0.0
+            ],
+            "flags": [],
+            "warnings": [
+              "Moved 3.5 mm right from where it was drawn, to make room for the 3.5 mm blade next to a touching piece."
+            ]
+          },
+          {
+            "code": "W-51",
+            "instance": 3,
+            "x_mm": 2007.0,
+            "y_mm": 0.0,
+            "length_mm": 1000.0,
+            "width_mm": 500.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 7.0,
+            "needs_approval": false,
+            "moved_mm": [
+              7.0,
+              0.0
+            ],
+            "flags": [
+              "outside_usable"
+            ],
+            "warnings": [
+              "Reaches 7 mm past the usable area, within the 10 mm allowance, so no approval is needed. The stone outline was not sent: the stone is taken to reach that far.",
+              "Moved 7 mm right from where it was drawn, to make room for the 3.5 mm blade next to a touching piece."
+            ]
+          },
+          {
+            "code": "W-51",
+            "instance": 4,
+            "x_mm": 0.0,
+            "y_mm": 503.5,
+            "length_mm": 1000.0,
+            "width_mm": 500.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 0.0,
+            "needs_approval": false,
+            "moved_mm": [
+              0.0,
+              3.5
+            ],
+            "flags": [],
+            "warnings": [
+              "Moved 3.5 mm up from where it was drawn, to make room for the 3.5 mm blade next to a touching piece."
+            ]
+          },
+          {
+            "code": "W-51",
+            "instance": 5,
+            "x_mm": 1003.5,
+            "y_mm": 503.5,
+            "length_mm": 1000.0,
+            "width_mm": 500.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 0.0,
+            "needs_approval": false,
+            "moved_mm": [
+              3.5,
+              3.5
+            ],
+            "flags": [],
+            "warnings": [
+              "Moved 3.5 mm right and 3.5 mm up from where it was drawn, to make room for the 3.5 mm blade next to a touching piece."
+            ]
+          },
+          {
+            "code": "W-51",
+            "instance": 6,
+            "x_mm": 2007.0,
+            "y_mm": 503.5,
+            "length_mm": 1000.0,
+            "width_mm": 500.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 7.0,
+            "needs_approval": false,
+            "moved_mm": [
+              7.0,
+              3.5
+            ],
+            "flags": [
+              "outside_usable"
+            ],
+            "warnings": [
+              "Reaches 7 mm past the usable area, within the 10 mm allowance, so no approval is needed. The stone outline was not sent: the stone is taken to reach that far.",
+              "Moved 7 mm right and 3.5 mm up from where it was drawn, to make room for the 3.5 mm blade next to a touching piece."
+            ]
+          }
+        ],
+        "cuts": [
+          {
+            "order": 1,
+            "orientation": "horizontal",
+            "start_mm": [
+              0.0,
+              501.75
+            ],
+            "end_mm": [
+              3000.0,
+              501.75
+            ],
+            "length_mm": 3000.0,
+            "blade_width_mm": 3.5,
+            "edge_to_edge": true,
+            "through_part": false,
+            "stops_inside_slab": false,
+            "shared": true,
+            "serves": [
+              "W-51#1",
+              "W-51#2",
+              "W-51#3",
+              "W-51#4",
+              "W-51#5",
+              "W-51#6"
+            ]
+          },
+          {
+            "order": 2,
+            "orientation": "horizontal",
+            "start_mm": [
+              0.0,
+              1005.25
+            ],
+            "end_mm": [
+              3000.0,
+              1005.25
+            ],
+            "length_mm": 3000.0,
+            "blade_width_mm": 3.5,
+            "edge_to_edge": true,
+            "through_part": false,
+            "stops_inside_slab": false,
+            "shared": true,
+            "serves": [
+              "W-51#4",
+              "W-51#5",
+              "W-51#6"
+            ]
+          },
+          {
+            "order": 3,
+            "orientation": "vertical",
+            "start_mm": [
+              1001.75,
+              0.0
+            ],
+            "end_mm": [
+              1001.75,
+              2000.0
+            ],
+            "length_mm": 2000.0,
+            "blade_width_mm": 3.5,
+            "edge_to_edge": true,
+            "through_part": false,
+            "stops_inside_slab": false,
+            "shared": true,
+            "serves": [
+              "W-51#1",
+              "W-51#2",
+              "W-51#4",
+              "W-51#5"
+            ]
+          },
+          {
+            "order": 4,
+            "orientation": "vertical",
+            "start_mm": [
+              2005.25,
+              0.0
+            ],
+            "end_mm": [
+              2005.25,
+              2000.0
+            ],
+            "length_mm": 2000.0,
+            "blade_width_mm": 3.5,
+            "edge_to_edge": true,
+            "through_part": false,
+            "stops_inside_slab": false,
+            "shared": true,
+            "serves": [
+              "W-51#2",
+              "W-51#3",
+              "W-51#5",
+              "W-51#6"
+            ]
+          }
+        ],
+        "offcuts": [
+          {
+            "x_mm": 0.0,
+            "y_mm": 1007.0,
+            "length_mm": 1000.0,
+            "width_mm": 993.0,
+            "area_m2": 0.993,
+            "classification": "sample",
+            "contains_defect": false
+          },
+          {
+            "x_mm": 1003.5,
+            "y_mm": 1007.0,
+            "length_mm": 1000.0,
+            "width_mm": 993.0,
+            "area_m2": 0.993,
+            "classification": "sample",
+            "contains_defect": false
+          },
+          {
+            "x_mm": 2007.0,
+            "y_mm": 1007.0,
+            "length_mm": 993.0,
+            "width_mm": 993.0,
+            "area_m2": 0.986049,
+            "classification": "sample",
+            "contains_defect": false
+          }
+        ],
+        "defects": [],
+        "used_area_m2": 3.0,
+        "usable_area_m2": 6.0,
+        "waste_pct": 50.0,
+        "shared_cuts": 4,
+        "cuts_stopping_inside": 0,
+        "run_out_clashes": 0,
+        "pieces_outside_usable": 2,
+        "warnings": [
+          "5 piece(s) were drawn touching (closer than the blade). They share a cut, so they were moved apart by the blade width; the furthest by 7 mm."
+        ]
+      },
+      {
+        "slab_id": "os-slab-5002",
+        "serial": "DEMO-0005-02",
+        "length_mm": 3000.0,
+        "width_mm": 2000.0,
+        "ownership": "company",
+        "material": "marble",
+        "status": "ok_to_cut",
+        "slab_group": null,
+        "plus_mark": false,
+        "size_confirmed": false,
+        "needs_approval": true,
+        "stone_outline_mm": null,
+        "pieces": [
+          {
+            "code": "N-52",
+            "instance": 1,
+            "x_mm": 0.0,
+            "y_mm": 0.0,
+            "length_mm": 1400.0,
+            "width_mm": 900.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 0.0,
+            "needs_approval": false,
+            "moved_mm": null,
+            "flags": [],
+            "warnings": []
+          },
+          {
+            "code": "N-52",
+            "instance": 2,
+            "x_mm": 1403.5,
+            "y_mm": 0.0,
+            "length_mm": 1400.0,
+            "width_mm": 900.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 0.0,
+            "needs_approval": false,
+            "moved_mm": [
+              3.5,
+              0.0
+            ],
+            "flags": [],
+            "warnings": [
+              "Moved 3.5 mm right from where it was drawn, to make room for the 3.5 mm blade next to a touching piece."
+            ]
+          },
+          {
+            "code": "N-52",
+            "instance": 3,
+            "x_mm": 0.0,
+            "y_mm": 903.5,
+            "length_mm": 1400.0,
+            "width_mm": 900.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 0.0,
+            "needs_approval": false,
+            "moved_mm": [
+              0.0,
+              3.5
+            ],
+            "flags": [],
+            "warnings": [
+              "Moved 3.5 mm up from where it was drawn, to make room for the 3.5 mm blade next to a touching piece."
+            ]
+          },
+          {
+            "code": "N-52",
+            "instance": 4,
+            "x_mm": 1403.5,
+            "y_mm": 903.5,
+            "length_mm": 1400.0,
+            "width_mm": 900.0,
+            "rotation_deg": 0,
+            "outline_mm": null,
+            "cut_whole": false,
+            "vein_locked": false,
+            "outside_usable_mm": 0.0,
+            "needs_approval": false,
+            "moved_mm": [
+              3.5,
+              3.5
+            ],
+            "flags": [],
+            "warnings": [
+              "Moved 3.5 mm right and 3.5 mm up from where it was drawn, to make room for the 3.5 mm blade next to a touching piece."
+            ]
+          }
+        ],
+        "cuts": [
+          {
+            "order": 1,
+            "orientation": "horizontal",
+            "start_mm": [
+              0.0,
+              901.75
+            ],
+            "end_mm": [
+              3000.0,
+              901.75
+            ],
+            "length_mm": 3000.0,
+            "blade_width_mm": 3.5,
+            "edge_to_edge": true,
+            "through_part": false,
+            "stops_inside_slab": false,
+            "shared": true,
+            "serves": [
+              "N-52#1",
+              "N-52#2",
+              "N-52#3",
+              "N-52#4"
+            ]
+          },
+          {
+            "order": 2,
+            "orientation": "horizontal",
+            "start_mm": [
+              0.0,
+              1805.25
+            ],
+            "end_mm": [
+              3000.0,
+              1805.25
+            ],
+            "length_mm": 3000.0,
+            "blade_width_mm": 3.5,
+            "edge_to_edge": true,
+            "through_part": false,
+            "stops_inside_slab": false,
+            "shared": true,
+            "serves": [
+              "N-52#3",
+              "N-52#4"
+            ]
+          },
+          {
+            "order": 3,
+            "orientation": "vertical",
+            "start_mm": [
+              1401.75,
+              0.0
+            ],
+            "end_mm": [
+              1401.75,
+              2000.0
+            ],
+            "length_mm": 2000.0,
+            "blade_width_mm": 3.5,
+            "edge_to_edge": true,
+            "through_part": false,
+            "stops_inside_slab": false,
+            "shared": true,
+            "serves": [
+              "N-52#1",
+              "N-52#2",
+              "N-52#3",
+              "N-52#4"
+            ]
+          },
+          {
+            "order": 4,
+            "orientation": "vertical",
+            "start_mm": [
+              2805.25,
+              0.0
+            ],
+            "end_mm": [
+              2805.25,
+              2000.0
+            ],
+            "length_mm": 2000.0,
+            "blade_width_mm": 3.5,
+            "edge_to_edge": true,
+            "through_part": false,
+            "stops_inside_slab": false,
+            "shared": true,
+            "serves": [
+              "N-52#2",
+              "N-52#4"
+            ]
+          }
+        ],
+        "offcuts": [
+          {
+            "x_mm": 0.0,
+            "y_mm": 1807.0,
+            "length_mm": 1400.0,
+            "width_mm": 193.0,
+            "area_m2": 0.2702,
+            "classification": "sample",
+            "contains_defect": false
+          },
+          {
+            "x_mm": 1403.5,
+            "y_mm": 1807.0,
+            "length_mm": 1400.0,
+            "width_mm": 193.0,
+            "area_m2": 0.2702,
+            "classification": "sample",
+            "contains_defect": false
+          },
+          {
+            "x_mm": 2807.0,
+            "y_mm": 0.0,
+            "length_mm": 193.0,
+            "width_mm": 900.0,
+            "area_m2": 0.1737,
+            "classification": "sample",
+            "contains_defect": false
+          },
+          {
+            "x_mm": 2807.0,
+            "y_mm": 903.5,
+            "length_mm": 193.0,
+            "width_mm": 900.0,
+            "area_m2": 0.1737,
+            "classification": "sample",
+            "contains_defect": false
+          },
+          {
+            "x_mm": 2807.0,
+            "y_mm": 1807.0,
+            "length_mm": 193.0,
+            "width_mm": 193.0,
+            "area_m2": 0.037249,
+            "classification": "sample",
+            "contains_defect": false
+          }
+        ],
+        "defects": [],
+        "used_area_m2": 5.04,
+        "usable_area_m2": 6.0,
+        "waste_pct": 16.0,
+        "shared_cuts": 4,
+        "cuts_stopping_inside": 0,
+        "run_out_clashes": 0,
+        "pieces_outside_usable": 0,
+        "warnings": [
+          "The size of this slab is not confirmed: measure it before cutting. The plan for this slab needs approval.",
+          "3 piece(s) were drawn touching (closer than the blade). They share a cut, so they were moved apart by the blade width; the furthest by 3.5 mm."
+        ]
+      }
+    ],
+    "unplaced": [],
+    "unused_slab_ids": [],
+    "check": {
+      "passed": true,
+      "errors": [],
+      "warnings": [
+        {
+          "rule": "outside_usable",
+          "slab_id": "os-slab-5001",
+          "pieces": [
+            "W-51#3",
+            "W-51#6"
+          ],
+          "message": "Piece W-51#3 reaches 7.0 mm past the usable area of slab 'os-slab-5001' (3000 x 2000 mm): within the 10 mm allowance, so no approval is needed. (The stone outline was not sent: the stone is taken to reach that far.) (+1 more of this kind on this slab)"
+        },
+        {
+          "rule": "slab_size",
+          "slab_id": "os-slab-5002",
+          "pieces": [],
+          "message": "Slab 'os-slab-5002': its size is not confirmed. Measure it before cutting; the plan for this slab needs approval."
+        }
+      ],
+      "checks_run": [
+        "every_piece_once",
+        "slab_status",
+        "slab_size",
+        "slab_assignment",
+        "slab_group",
+        "pattern",
+        "vein_locked",
+        "sizes_unchanged",
+        "on_stone",
+        "outside_usable",
+        "needs_approval",
+        "no_overlap",
+        "blade_gap",
+        "avoid_defects",
+        "cuts_cover_pieces",
+        "cuts_clear_of_pieces",
+        "run_out_clear",
+        "edge_to_edge_claims",
+        "offcuts",
+        "figures",
+        "approved"
+      ],
+      "not_checked": [
+        "min_piece_side_mm",
+        "max_cut_length_mm",
+        "min_piece_width_by_material_mm.marble",
+        "min_piece_width_by_material_mm.other",
+        "max_outside_usable_mm",
+        "manufacturability of non-rectangular outlines (inside corners, curves)",
+        "blade run-out along the edges of pieces that are cut from a DXF outline",
+        "whether a piece is on the stone, for slabs sent without a stone outline"
+      ],
+      "summary": [
+        "warning: 2 x piece(s) past the usable area on 1 slab(s): os-slab-5001.",
+        "warning: 1 x slab(s) whose size is not confirmed on 1 slab(s): os-slab-5002."
+      ]
+    }
+  },
+  "cuts_were_derived": true,
+  "moved_pieces": [
+    {
+      "slab_id": "os-slab-5001",
+      "code": "W-51",
+      "instance": 2,
+      "dx_mm": 3.5,
+      "dy_mm": 0.0
+    },
+    {
+      "slab_id": "os-slab-5001",
+      "code": "W-51",
+      "instance": 3,
+      "dx_mm": 7.0,
+      "dy_mm": 0.0
+    },
+    {
+      "slab_id": "os-slab-5001",
+      "code": "W-51",
+      "instance": 4,
+      "dx_mm": 0.0,
+      "dy_mm": 3.5
+    },
+    {
+      "slab_id": "os-slab-5001",
+      "code": "W-51",
+      "instance": 5,
+      "dx_mm": 3.5,
+      "dy_mm": 3.5
+    },
+    {
+      "slab_id": "os-slab-5001",
+      "code": "W-51",
+      "instance": 6,
+      "dx_mm": 7.0,
+      "dy_mm": 3.5
+    },
+    {
+      "slab_id": "os-slab-5002",
+      "code": "N-52",
+      "instance": 2,
+      "dx_mm": 3.5,
+      "dy_mm": 0.0
+    },
+    {
+      "slab_id": "os-slab-5002",
+      "code": "N-52",
+      "instance": 3,
+      "dx_mm": 0.0,
+      "dy_mm": 3.5
+    },
+    {
+      "slab_id": "os-slab-5002",
+      "code": "N-52",
+      "instance": 4,
+      "dx_mm": 3.5,
+      "dy_mm": 3.5
+    }
+  ],
+  "rules_used": {
+    "edge_trim_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Slab sizes sent by the OS are already the usable size.",
+      "value": 0.0
+    },
+    "blade_width_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Pieces that share one straight cut line are separated by the blade only. Factory range 3.25-3.5 mm. No gap at the slab edge.",
+      "value": 3.5
+    },
+    "run_out_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "The blade runs this far past the end of a cut. That strip, one blade wide, should not touch any piece. It may cross waste, a cut line or the slab edge. A WARNING (clashes are counted per slab) until it is confirmed at the machine; set kind to never_break to make it a hard rule again.",
+      "value": 100.0
+    },
+    "pieces_can_be_moved_between_cuts": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "False: pieces stay where they are until the whole slab is finished, so a cut that stops inside the slab needs its run-out clear. True: after a cut that runs right through a part, the two parts are moved apart and each is cut on its own; such a cut has no run-out problem.",
+      "value": false
+    },
+    "allow_rotation_90": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "A piece can switch this off for itself with can_rotate: false.",
+      "value": true
+    },
+    "min_piece_side_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "",
+      "value": null
+    },
+    "max_cut_length_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "",
+      "value": null
+    },
+    "inside_corner_stop_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "The saw stops this far before a 90-degree inside corner; the rest is cut by hand.",
+      "value": 70.0
+    },
+    "min_piece_width_by_material_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Narrower pieces get a warning. None = not set for that material.",
+      "value": {
+        "marble": null,
+        "granite": 40.0,
+        "quartzite": 70.0,
+        "other": null
+      }
+    },
+    "long_piece_length_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Placeholder. Pieces longer than this get the narrow-piece check.",
+      "value": 1000.0
+    },
+    "long_piece_margin_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Placeholder. A long piece within this distance of its minimum width gets a warning, because long narrow pieces break.",
+      "value": 50.0
+    },
+    "company_offcut_min_mm": {
+      "unit": "mm x mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Company stone is kept as stock only if BOTH sides are strictly over.",
+      "value": [
+        1200.0,
+        600.0
+      ]
+    },
+    "customer_offcut_min_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Customer stone is returned only if the SHORT side is strictly over.",
+      "value": 200.0
+    },
+    "min_offcut_listed_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Leftover strips with a short side below this are counted as waste but not listed one by one.",
+      "value": 50.0
+    },
+    "cutting_tolerance_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "From the approved floor drawing. Used only when COMPARING sizes and positions (does this piece match what was asked, is it inside the usable area, is it on the stone). Never used to shrink a piece.",
+      "value": 3.0
+    },
+    "max_outside_usable_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "How far a piece may reach past the usable rectangle. Not set = limited only by the stone outline. A piece never leaves the stone outline, whatever this says.",
+      "value": null
+    },
+    "outside_usable_free_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "On each side, a piece may reach this far past the usable rectangle without approval. It must stay on the stone: with a stone outline that is checked; without one the stone is taken to reach this far. Going further is only ever a suggestion that needs approval.",
+      "value": 10.0
+    }
+  },
+  "unconfirmed_rules": [
+    "run_out_mm",
+    "pieces_can_be_moved_between_cuts",
+    "allow_rotation_90",
+    "min_piece_side_mm",
+    "max_cut_length_mm",
+    "inside_corner_stop_mm",
+    "min_piece_width_by_material_mm",
+    "long_piece_length_mm",
+    "long_piece_margin_mm",
+    "min_offcut_listed_mm",
+    "cutting_tolerance_mm",
+    "max_outside_usable_mm",
+    "outside_usable_free_mm"
+  ],
+  "rules_not_checked": [
+    "min_piece_side_mm",
+    "max_cut_length_mm",
+    "min_piece_width_by_material_mm.marble",
+    "min_piece_width_by_material_mm.other",
+    "max_outside_usable_mm"
+  ],
+  "warnings": [
+    "Slab 'os-slab-5002': its size is not confirmed. Measure it before cutting; any plan for this slab needs approval.",
+    "8 piece(s) on 2 slab(s) were drawn closer than the blade. They share a cut, so they were moved apart by the blade width (3.5 mm); the furthest by 7 mm. See moved_pieces."
+  ]
+}

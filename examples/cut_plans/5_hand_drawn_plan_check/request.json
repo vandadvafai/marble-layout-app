@@ -1,0 +1,101 @@
+{
+  "slabs": [
+    {
+      "slab_id": "os-slab-5001",
+      "serial": "DEMO-0005-01",
+      "length_cm": 300,
+      "width_cm": 200,
+      "ownership": "company",
+      "material": "marble",
+      "status": "ok_to_cut"
+    },
+    {
+      "slab_id": "os-slab-5002",
+      "serial": "DEMO-0005-02",
+      "length_cm": 300,
+      "width_cm": 200,
+      "ownership": "company",
+      "material": "marble",
+      "status": "ok_to_cut",
+      "size_confirmed": false
+    }
+  ],
+  "pieces": [
+    {
+      "code": "W-51",
+      "quantity": 6,
+      "length_cm": 100,
+      "width_cm": 50
+    },
+    {
+      "code": "N-52",
+      "quantity": 4,
+      "length_cm": 140,
+      "width_cm": 90
+    }
+  ],
+  "plan": {
+    "slabs": [
+      {
+        "slab_id": "os-slab-5001",
+        "pieces": [
+          {
+            "code": "W-51",
+            "x_mm": 0,
+            "y_mm": 0
+          },
+          {
+            "code": "W-51",
+            "x_mm": 1000,
+            "y_mm": 0
+          },
+          {
+            "code": "W-51",
+            "x_mm": 2000,
+            "y_mm": 0
+          },
+          {
+            "code": "W-51",
+            "x_mm": 0,
+            "y_mm": 500
+          },
+          {
+            "code": "W-51",
+            "x_mm": 1000,
+            "y_mm": 500
+          },
+          {
+            "code": "W-51",
+            "x_mm": 2000,
+            "y_mm": 500
+          }
+        ]
+      },
+      {
+        "slab_id": "os-slab-5002",
+        "pieces": [
+          {
+            "code": "N-52",
+            "x_mm": 0,
+            "y_mm": 0
+          },
+          {
+            "code": "N-52",
+            "x_mm": 1400,
+            "y_mm": 0
+          },
+          {
+            "code": "N-52",
+            "x_mm": 0,
+            "y_mm": 900
+          },
+          {
+            "code": "N-52",
+            "x_mm": 1400,
+            "y_mm": 900
+          }
+        ]
+      }
+    ]
+  }
+}

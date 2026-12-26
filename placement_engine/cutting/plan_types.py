@@ -16,7 +16,12 @@ from typing import Optional
 class DefectSpec:
     defect_id: str
     type: str
-    action: str  # "avoid" | "show"
+    # "avoid" = never under a piece; "show" = allowed, with a warning;
+    # "ask" = keep off it if possible, otherwise use it and ask for approval.
+    action: str
+    # Bottom-left corner and size of the defect's box. For a polygon this
+    # is its bounding box; for a point (size not known) w and h are 0 and
+    # (x, y) is the point itself.
     x: float
     y: float
     w: float  # along the slab length
@@ -24,6 +29,8 @@ class DefectSpec:
     # False = a sticker marking a POINT (x, y); the size of the damage is
     # not known and is never guessed (w and h are then 0).
     size_known: bool = True
+    # The real shape of the damage (a broken corner), in slab coordinates.
+    polygon: Optional[tuple[tuple[float, float], ...]] = None
 
 
 # A slab may only be cut with one of these statuses. "not_cleared" or no
@@ -50,6 +57,9 @@ class SlabSpec:
     # The real stone edge in slab coordinates (it may reach past the
     # usable rectangle, so points can be negative). ``None`` = unknown.
     outline: Optional[tuple[tuple[float, float], ...]] = None
+    # False = the size was not measured: the slab may be used, but its
+    # plan needs approval.
+    size_confirmed: bool = True
 
     @property
     def cleared(self) -> bool:

@@ -15,7 +15,7 @@ from typing import Iterable, Optional, Sequence
 from shapely.geometry import Point, Polygon, box
 from shapely.geometry.base import BaseGeometry
 
-from placement_engine.cutting.plan_types import PieceSpec
+from placement_engine.cutting.plan_types import DefectSpec, PieceSpec
 
 Rect = tuple[float, float, float, float]    # x, y, w, h
 Bounds = tuple[float, float, float, float]  # x0, y0, x1, y1
@@ -226,3 +226,24 @@ def extended_bounds(
         if area > best_area + 1e-6:
             best, best_area = cur, area
     return best
+
+
+def defect_shape(d: DefectSpec) -> BaseGeometry:
+    """The damaged area: its polygon, its box, or - for a sticker whose
+    damage size is not known - the marked point."""
+    if not d.size_known:
+        return Point(d.x, d.y)
+    if d.polygon:
+        poly = polygon_of(d.polygon)
+        if poly is not None:
+            return poly
+    return box(d.x, d.y, d.x + d.w, d.y + d.h)
+
+
+def shape_hits_defect(shape: BaseGeometry, d: DefectSpec) -> bool:
+    """True when a placed piece lies over the defect (more than a
+    hairline)."""
+    area = defect_shape(d)
+    if area.geom_type == "Point":
+        return shape.buffer(-0.01).contains(area)
+    return shape.intersects(area) and shape.intersection(area).area > 1e-3

@@ -137,13 +137,65 @@ def test_collision_rule_follows_the_run_out_setting():
 
 
 def test_collision_moving_pieces_between_cuts_lifts_it_only_at_a_full_cut():
+    """STEP 2 A2: when pieces are moved between cuts, a cut that runs
+    right through the part it lies in separates that part - no run-out to
+    check. The same plan is refused when pieces stay where they are."""
     b = piece("B", 1000, 520)
-    plan = hand_plan(SLAB, [(A, 0, 0, 0), (b, 1003.5, 0, 0)], [
-        vcut(1, 1000, 0, 2000, shared=True), vcut(2, 2003.5, 0, 2000),
-        hcut(3, 500, 0, 1000), hcut(4, 520, 1003.5, 3000),
-    ])
+    placed = [(A, 0, 0, 0), (b, 1003.5, 0, 0)]
+
+    def cuts(through):
+        return [
+            vcut(1, 1000, 0, 2000, shared=True), vcut(2, 2003.5, 0, 2000),
+            hcut(3, 500, 0, 1000, through=through),
+            hcut(4, 520, 1003.5, 2003.5, through=through),
+        ]
+
     may_move = HARD.with_overrides({"pieces_can_be_moved_between_cuts": True})
-    assert checker.check_plan([SLAB], [A, b], may_move, plan).passed
+    report = checker.check_plan([SLAB], [A, b], may_move, hand_plan(SLAB, placed, cuts(True)))
+    assert report.passed, [e.message for e in report.errors]
+    # Fixed pieces: cut 3 stops 3.5 mm from piece B and would run into it.
+    fixed = checker.check_plan([SLAB], [A, b], HARD, hand_plan(SLAB, placed, cuts(False), clashes=1))
+    assert _rules_hit(fixed) == ["run_out_clear"]
+    # The claim itself is checked: a cut cannot be called "through its
+    # part" when the factory does not move pieces, nor left unmarked when
+    # it does.
+    wrong = checker.check_plan([SLAB], [A, b], HARD, hand_plan(SLAB, placed, cuts(True)))
+    assert "edge_to_edge_claims" in _rules_hit(wrong)
+    unmarked = checker.check_plan([SLAB], [A, b], may_move, hand_plan(SLAB, placed, cuts(False)))
+    assert "edge_to_edge_claims" in _rules_hit(unmarked)
+
+
+def test_moving_pieces_between_cuts_does_not_lift_a_cut_that_stops_inside_its_part():
+    """An L-shaped layout has no cut right through: the short cut stops
+    inside its part and its run-out still counts."""
+    b = piece("B", 1000, 520)
+    c = piece("C", 2003.5, 600)
+    may_move = HARD.with_overrides({"pieces_can_be_moved_between_cuts": True})
+    # A and B side by side, C right above them; the cut between A and B
+    # stops under C (3.5 mm away) - it does not run through the part.
+    placed = [(A, 0, 0, 0), (b, 1003.5, 0, 0), (c, 0, 523.5, 0)]
+    plan = hand_plan(SLAB, placed, [
+        vcut(1, 2003.5, 0, 2000, shared=True), hcut(2, 1123.5, 0, 2003.5, through=True),
+        hcut(3, 520, 0, 2003.5, through=True, shared=True),
+        vcut(4, 1000, 0, 520, through=True, shared=True),
+        hcut(5, 500, 0, 1000, through=True),
+    ])
+    report = checker.check_plan([SLAB], [A, b, c], may_move, plan)
+    assert report.passed, [e.message for e in report.errors]
+    # Same layout, but the cut between A and B is made first, while C is
+    # still attached above it: it stops inside the part and would run on
+    # into C. (Once cut 4 frees the strip, A and B are apart, so cut 5
+    # runs right through its part again.)
+    early = hand_plan(SLAB, placed, [
+        vcut(1, 2003.5, 0, 2000, shared=True), hcut(2, 1123.5, 0, 2003.5, through=True),
+        vcut(3, 1000, 0, 520, shared=True),
+        hcut(4, 520, 0, 2003.5, through=True, shared=True),
+        hcut(5, 500, 0, 1000, through=True),
+    ], clashes=1)
+    report = checker.check_plan([SLAB], [A, b, c], may_move, early)
+    assert [e.message for e in report.errors if e.rule != "run_out_clear"] == []
+    assert _rules_hit(report) == ["run_out_clear"]
+    assert _rules_hit(checker.check_plan([SLAB], [A, b, c], may_move, early)) == ["run_out_clear"]
 
 
 # ---------------------------------------------------------------------------
@@ -168,7 +220,7 @@ def test_piece_outside_the_usable_area_is_a_warning_with_the_distance():
     cuts = [hcut(1, 500, 0, 3000), vcut(2, 2496.5, 0, 2000)]
     unmarked = hand_plan(SLAB, [(A, 2500, 0, 0)], cuts)
     hit = _rules_hit(checker.check_plan([SLAB], [A], RULES, unmarked))
-    assert "outside_usable" in hit            # not marked: refused
+    assert "needs_approval" in hit            # not marked: refused
 
     marked = hand_plan(SLAB, [(A, 2500, 0, 0)], cuts, outside={"A#1": (500.0, True)})
     report = checker.check_plan([SLAB], [A], RULES, marked)
@@ -180,7 +232,7 @@ def test_piece_outside_the_usable_area_is_a_warning_with_the_distance():
 
 def test_edge_trim_shrinks_the_usable_area():
     trimmed = RULES.with_overrides({"edge_trim_mm": 20})
-    assert "outside_usable" in _rules_hit(
+    assert "needs_approval" in _rules_hit(
         checker.check_plan([SLAB], [A], trimmed, _one_piece_plan()))
     marked = hand_plan(
         SLAB, [(A, 0, 0, 0)], [vcut(1, 1000, 0, 2000), hcut(2, 500, 0, 3000)],
