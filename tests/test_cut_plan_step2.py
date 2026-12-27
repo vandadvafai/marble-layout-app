@@ -507,7 +507,8 @@ def test_every_result_says_approved_false_and_cannot_be_talked_into_true():
 
 def test_dxf_writes_draft_on_every_drawing_unless_the_request_says_approved():
     body = _plan_body()
-    option = client.post(URL, json=body).json()["options"][0]
+    body["language"] = "en"
+    option = client.post(URL, json=_plan_body()).json()["options"][0]
     assert len(option["slabs"]) == 2
 
     r = client.post(f"{URL}/dxf", json={**body, "plan": option, "include_png": False})

@@ -41,7 +41,10 @@ number stays 3 (fields are only added), but **three defaults changed**:
 - **Minimum width goes by stone and length** (`min_piece_width_by_length_mm`).
   `long_piece_length_mm` is retired: still accepted, ignored.
 
-New: `dense` on slabs, the option `with_lifting`, stone moves (`parts`,
+Since 0.1.46: `language` on `/dxf` (**drawings are Persian unless `"en"` is
+sent**), the option `with_moved_part` and `confirm_with_factory`.
+
+New in 0.1.45: `dense` on slabs, the option `with_lifting`, stone moves (`parts`,
 `stone_moves`) and the machine limits `cut_length_normal_mm` and
 `cut_length_max_mm`.
 
@@ -244,8 +247,15 @@ and therefore **not checked**.
   - `lift_piece` - the pieces are cut free on all sides and are lifted out;
   - `move_part` - the last resort, when no piece in the way is finished yet: a
     separated part (by cut `along_cut`) is moved aside and cut there. Counted
-    in `parts_moved_aside`. **Not confirmed by the factory.** Only after such a
-    step can a cut have `through_part: true`.
+    in `parts_moved_aside`. Only after such a step can a cut have
+    `through_part: true`.
+
+  **Moving an unfinished part aside is not confirmed by the factory.** A plan
+  that needs it is a separate option, `with_moved_part`, with
+  `confirm_with_factory: true` (also on the slab) and a `confirm_reason` that
+  starts with "Confirm with the factory". It never comes first: the best plan
+  without it is always offered before it. It is left out when it places no more
+  pieces and saves no slab compared with that plan.
 - **The longest cut.** Measured to the real stone edge when `outline_mm` is known
   (`machine_length_mm`). Up to 3100 mm is normal. From 3100 to 3200 mm the cut
   is marked `near_machine_limit`. Over 3200 mm it comes in `parts`: cut the
@@ -326,6 +336,7 @@ all pieces placed, fewest slabs, fewest stone moves, fewest lifting stops.
 | Objective | Order of preference (fewest pieces left out always comes first) |
 |---|---|
 | `with_lifting` | only present when lifting is switched on and places more pieces or saves a slab; listed first, or second when it needs more approval than the plan without lifting |
+| `with_moved_part` | only present when moving an unfinished part aside places more pieces or saves a slab over every plan without it; **confirm with the factory**; never first |
 | `least_waste` | fewest slabs, then fewest stone moves, then fewest pieces past the usable size, then fewest run-out clashes, then least scrap |
 | `with_approval` | only present when accepting what needs approval places more pieces or saves a slab; listed after a plan that needs none |
 | `largest_offcut` | no run-out clashes first, then the biggest single leftover |
@@ -400,11 +411,18 @@ the PNG, and "DRAFT - not approved" in the title — **unless the request carrie
 plan; `approved` inside the plan itself does not count, and the engine's own
 answers still say `approved: false`.
 
+**Language.** `"language": "fa"` (the default) or `"en"` sets the words on the
+drawings. Persian runs from right to left. Numbers, sizes and piece codes stay
+in Latin digits and letters, as in the cut table. In the DXF, Persian is drawn
+as outlines of the font DejaVu Sans, so it looks the same on a computer without
+that font; codes, sizes and cut numbers stay normal texts. The number after a
+piece code (`A #1`) is only drawn when the job has more than one of that piece.
+
 - `slab_NN_<slab_id>.dxf` — one per slab, drawn once with all its pieces, in mm.
   Layers: `SLAB_BOUNDARY`, `SLAB_USABLE_AREA`, `CUT_PIECES`, `DIMENSIONS`,
   `LABELS` (the existing names) plus `CUT_LINES`, `DEFECTS`, `OFFCUTS`,
   `STONE_OUTLINE`, `LIFTING`, `STONE_MOVES` and `DRAFT`. **Every cut has its
-  number in a circle.** The piece to lift says "STOP 1: LIFT after cut 6", a
+  number in a circle.** In English the piece to lift says "STOP 1: LIFT after cut 6", a
   long cut says "move stone here" and the whole order is written below the slab.
 - `cut_table.csv` — one row per piece, for the operator to type in: `slab_id`,
   `serial`, `code`, `instance`, `length_mm`, `width_mm`, `x_mm`, `y_mm`,
@@ -504,7 +522,7 @@ approval (`needs_approval: false`).
 ```json
 {
   "contract_version": "3",
-  "engine_version": "0.1.45",
+  "engine_version": "0.1.46",
   "units": "mm, origin bottom-left of the slab, x along the slab length",
   "approved": false,
   "pattern": "random",
@@ -520,6 +538,8 @@ approval (`needs_approval: false`).
       "approval_reason": "",
       "lifting": false,
       "lifting_reason": "",
+      "confirm_with_factory": false,
+      "confirm_reason": "",
       "figures": {
         "pieces_placed": 3,
         "pieces_not_placed": 0,
@@ -769,6 +789,7 @@ approval (`needs_approval: false`).
           ],
           "lifting_steps": [],
           "lifting_stops": 0,
+          "confirm_with_factory": false,
           "stone_moves": 0,
           "offcuts": [
             {
@@ -1137,6 +1158,7 @@ approval (`needs_approval: false`).
     "The blade run-out is a hard rule: no plan with a clash is offered. Set the kind of run_out_mm to 'prefer' to count clashes as warnings.",
     "The cut order is a suggestion: the operator may change it or skip a line. Only the stops are fixed: what is planned after a STOP must not be cut before the piece has been lifted.",
     "A plan with lifting is only offered when pieces_can_be_moved_between_cuts is true, and when it places more pieces or saves a slab. Its stops are in lifting_steps.",
+    "A plan marked confirm_with_factory moves an unfinished part aside: confirm with the factory first. The best plan without it comes before it.",
     "A piece may reach up to outside_usable_free_mm past the usable rectangle on each side without approval. Anything marked needs_approval is offered only when it saves a slab or places a piece that would not fit otherwise.",
     "Cut start and end points are the centre line of the blade."
   ]

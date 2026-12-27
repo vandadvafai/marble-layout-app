@@ -41,6 +41,7 @@ from placement_engine.cutting.shapes import (
 )
 from placement_engine.cutting.spread import spread_for_blade
 from placement_engine.cutting.suggest import (
+    CONFIRM,
     PatternNotSupported,
     _SlabGeo,
     build_slab_plan,
@@ -67,6 +68,8 @@ NOTES = [
     "A plan with lifting is only offered when "
     "pieces_can_be_moved_between_cuts is true, and when it places more "
     "pieces or saves a slab. Its stops are in lifting_steps.",
+    "A plan marked confirm_with_factory moves an unfinished part aside: "
+    "confirm with the factory first. The best plan without it comes before it.",
     "A piece may reach up to outside_usable_free_mm past the usable "
     "rectangle on each side without approval. Anything marked "
     "needs_approval is offered only when it saves a slab or places a piece "
@@ -357,6 +360,23 @@ def _recompute(
     }), derived, issues
 
 
+def _mark_moved_parts(option: PlanOption) -> PlanOption:
+    """A plan that moves an unfinished part aside always carries the mark
+    "confirm with the factory", also when it was sent without it."""
+    slabs = [
+        sp.model_copy(update={"confirm_with_factory": any(
+            st.action == "move_part" for st in sp.lifting_steps)})
+        for sp in option.slabs
+    ]
+    times = sum(st.action == "move_part" for sp in slabs for st in sp.lifting_steps)
+    return option.model_copy(update={
+        "slabs": slabs, "confirm_with_factory": times > 0,
+        "confirm_reason": (option.confirm_reason or (
+            f"{CONFIRM}: an unfinished part has to be moved aside {times} time(s)."
+        )) if times else "",
+    })
+
+
 def _checked(
     job: Job, rules: CuttingRules, raw_plan: dict[str, Any], recompute: bool,
     spread: bool = True,
@@ -368,6 +388,7 @@ def _checked(
     if spread:
         option, moved, issues, touched = _spread(job, rules, option)
     option, derived, cut_issues = _recompute(job, rules, option, recompute, touched)
+    option = _mark_moved_parts(option)
     report = checker.check_plan(
         job.slabs, job.pieces, rules, option, pattern=job.pattern,
     )
@@ -473,7 +494,7 @@ def export_zip(request: CutPlanDxfRequest) -> tuple[str, bytes, PlanOption]:
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for name, content in export_files(
             option, rules, include_png=request.include_png,
-            draft=not request.approved,
+            draft=not request.approved, language=request.language,
         ):
             zf.writestr(name, content)
     stem = safe_name(request.project_name, fallback="cut_plan")

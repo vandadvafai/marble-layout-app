@@ -483,7 +483,8 @@ class _Lifting:
 
     def __init__(self, frame: Frame, rects: Sequence[Rect], blade: float,
                  run_out: float, blockers: Sequence[Rect],
-                 limits: Optional[CutLimits]) -> None:
+                 limits: Optional[CutLimits], may_move_parts: bool = True) -> None:
+        self.may_move_parts = may_move_parts
         self.frame, self.rects, self.blade = frame, rects, blade
         self.run_out, self.blockers, self.limits = run_out, blockers, limits
         self.sides: list[_Side] = []
@@ -565,7 +566,7 @@ class _Lifting:
         # Nothing in the way is cut free yet: move a part aside.
         stuck = (None, phase, stops, places)
         best = None
-        if self.nodes < _MAX_SEARCH:
+        if self.may_move_parts and self.nodes < _MAX_SEARCH:
             for choice in self._separations(where, waiting):
                 part_no, orient, lo, halves, moves = choice
                 parts = list(where[0])
@@ -798,13 +799,15 @@ def derive_cuts_lifting(
     blockers: Sequence[Rect] = (),
     allow_partial: bool = False,
     limits: Optional[CutLimits] = None,
+    may_move_parts: bool = True,
 ) -> tuple[list[CutSeg], list[LiftStep], list[str]]:
     """Cuts for an operator who may stop the blade and lift a piece.
 
     A layout that can be cut without a stop gets none. Otherwise the cuts
     come back in order with the fewest stops, and the steps say what is
     lifted after which cut. Same meaning of ``problems``, ``run_out_hard``
-    and ``allow_partial`` as :func:`derive_cuts`.
+    and ``allow_partial`` as :func:`derive_cuts`. ``may_move_parts=False``:
+    only finished pieces are lifted, no unfinished part is moved aside.
     """
     plain, problems = derive_cuts(
         frame, rects, blade, run_out, policy, max_cut_length, True, blockers,
@@ -812,7 +815,7 @@ def derive_cuts_lifting(
     )
     if not problems:
         return plain, [], []
-    job = _Lifting(frame, rects, blade, run_out, blockers, limits)
+    job = _Lifting(frame, rects, blade, run_out, blockers, limits, may_move_parts)
     problems = [
         f"piece #{i} has a neighbour closer than the blade width "
         f"({blade:g} mm) along one side" for i in job.too_close

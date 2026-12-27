@@ -1,6 +1,6 @@
 {
   "contract_version": "3",
-  "engine_version": "0.1.45",
+  "engine_version": "0.1.46",
   "approved": false,
   "check": {
     "passed": true,
@@ -73,6 +73,8 @@
     "approval_reason": "",
     "lifting": false,
     "lifting_reason": "",
+    "confirm_with_factory": false,
+    "confirm_reason": "",
     "figures": {
       "pieces_placed": 10,
       "pieces_not_placed": 0,
@@ -365,6 +367,7 @@
         ],
         "lifting_steps": [],
         "lifting_stops": 0,
+        "confirm_with_factory": false,
         "stone_moves": 0,
         "offcuts": [
           {
@@ -618,6 +621,7 @@
         ],
         "lifting_steps": [],
         "lifting_stops": 0,
+        "confirm_with_factory": false,
         "stone_moves": 0,
         "offcuts": [
           {

@@ -1,6 +1,6 @@
 {
   "contract_version": "3",
-  "engine_version": "0.1.45",
+  "engine_version": "0.1.46",
   "units": "mm, origin bottom-left of the slab, x along the slab length",
   "approved": false,
   "pattern": "random",
@@ -16,6 +16,8 @@
       "approval_reason": "",
       "lifting": false,
       "lifting_reason": "",
+      "confirm_with_factory": false,
+      "confirm_reason": "",
       "figures": {
         "pieces_placed": 6,
         "pieces_not_placed": 0,
@@ -398,6 +400,7 @@
           ],
           "lifting_steps": [],
           "lifting_stops": 0,
+          "confirm_with_factory": false,
           "stone_moves": 0,
           "offcuts": [
             {
@@ -593,6 +596,8 @@
       "approval_reason": "",
       "lifting": false,
       "lifting_reason": "",
+      "confirm_with_factory": false,
+      "confirm_reason": "",
       "figures": {
         "pieces_placed": 6,
         "pieces_not_placed": 0,
@@ -953,6 +958,7 @@
           ],
           "lifting_steps": [],
           "lifting_stops": 0,
+          "confirm_with_factory": false,
           "stone_moves": 0,
           "offcuts": [
             {
@@ -1363,6 +1369,7 @@
     "The blade run-out is a hard rule: no plan with a clash is offered. Set the kind of run_out_mm to 'prefer' to count clashes as warnings.",
     "The cut order is a suggestion: the operator may change it or skip a line. Only the stops are fixed: what is planned after a STOP must not be cut before the piece has been lifted.",
     "A plan with lifting is only offered when pieces_can_be_moved_between_cuts is true, and when it places more pieces or saves a slab. Its stops are in lifting_steps.",
+    "A plan marked confirm_with_factory moves an unfinished part aside: confirm with the factory first. The best plan without it comes before it.",
     "A piece may reach up to outside_usable_free_mm past the usable rectangle on each side without approval. Anything marked needs_approval is offered only when it saves a slab or places a piece that would not fit otherwise.",
     "Cut start and end points are the centre line of the blade."
   ]

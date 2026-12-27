@@ -7,6 +7,8 @@ Every id, serial and size here is made up.
 from __future__ import annotations
 
 import io
+import re
+import zipfile
 
 import ezdxf
 import pytest
@@ -15,8 +17,12 @@ from fastapi.testclient import TestClient
 from placement_engine.api.main import app
 from placement_engine.cutting import checker
 from placement_engine.cutting.plan_export import (
-    slab_dxf_bytes, slab_png_bytes, work_lines,
+    TEXT_TAG, export_files, slab_dxf_bytes, slab_png_bytes, work_lines,
 )
+from placement_engine.cutting.drawing_text import (
+    VALUES_FA, WORDS, Words, alone, plain, text_areas, visual,
+)
+from placement_engine.cutting.plan_models import PlanOption
 from placement_engine.cutting.rules import CuttingRules
 from placement_engine.cutting.suggest import suggest_cut_plans
 
@@ -100,9 +106,30 @@ def test_neighbours_whose_tops_differ_by_less_than_the_blade_can_be_cut(step):
     }
     r = client.post(URL, json=body)
     assert r.status_code == 200, r.text
-    best = r.json()["options"][0]
-    assert best["check"]["passed"] is True, best["check"]["errors"]
+    options = r.json()["options"]
+    assert all(o["check"]["passed"] for o in options)
+    best = min(options, key=lambda o: o["figures"]["pieces_not_placed"])
     assert best["unplaced"] == [] and best["figures"]["pieces_placed"] == 3
+    # These three can only be cut by moving an unfinished part aside. That
+    # is marked, and the best plan without it comes first.
+    if step:
+        assert best["objective"] == "with_moved_part" and best["confirm_with_factory"]
+        assert best["confirm_reason"].startswith("Confirm with the factory")
+        assert any(s["confirm_with_factory"] for s in best["slabs"])
+        assert not options[0]["confirm_with_factory"]
+        assert options[0]["figures"]["parts_moved_aside"] == 0
+        slab_plan = PlanOption.model_validate(best).slabs[0]
+        # Sent back without the mark, /check puts it on again.
+        for s in best["slabs"]:
+            s["confirm_with_factory"] = False
+        again = client.post(f"{URL}/check", json={
+            **body, "plan": {**best, "confirm_with_factory": False}}).json()
+        assert again["check"]["passed"] and again["plan"]["confirm_with_factory"]
+        # The drawing says it too, in both languages.
+        for language, words in (("en", "CONFIRM WITH THE FACTORY"), ("fa", "با کارخانه تأیید شود")):
+            dxf = slab_dxf_bytes(slab_plan, LIFT, language=language)
+            assert any(words in t for t in _texts(dxf, "DIMENSIONS"))
+            assert any(words in t for t in _texts(dxf, "LIFTING"))
 
 
 # ---------------------------------------------------------------------------
@@ -219,24 +246,31 @@ def test_priority_pieces_then_slabs_before_stops():
 
 
 def _texts(data: bytes, layer: str) -> list[str]:
+    """The texts on a layer: normal ones, and Persian drawn as outlines."""
     doc = ezdxf.read(io.StringIO(data.decode("utf-8")))
-    return [t.dxf.text for t in doc.modelspace().query("TEXT") if t.dxf.layer == layer]
+    on_layer = [e for e in doc.modelspace() if e.dxf.layer == layer]
+    return [e.dxf.text for e in on_layer if e.dxftype() == "TEXT"] + [
+        "".join(tag.value for tag in e.get_xdata(TEXT_TAG)) for e in on_layer if e.has_xdata(TEXT_TAG)]
+
+
+def _plain_lines(plan, language):
+    return [(kind, plain(text)) for kind, text in work_lines(plan, language)]
 
 
 def test_the_drawing_numbers_every_cut_and_writes_out_every_stop():
     s, pcs = _steps_job()
     (plan,) = suggest_cut_plans([s], pcs, LIFT)[0].slabs
-    dxf = slab_dxf_bytes(plan, LIFT)
+    dxf = slab_dxf_bytes(plan, LIFT, language="en")
     assert {str(c.order) for c in plan.cuts} <= set(_texts(dxf, "CUT_LINES"))
     lifting = _texts(dxf, "LIFTING")
     for st in plan.lifting_steps:
-        assert f"STOP {st.stop}: LIFT {', '.join(st.pieces)}" in lifting        # the list
+        assert f"STOP {st.stop}: LIFT {', '.join(k.removesuffix('#1') for k in st.pieces)}" in lifting        # the list
         assert f"STOP {st.stop}: LIFT after cut {st.after_cut}" in lifting      # on the piece
     labels = " ".join(_texts(dxf, "LABELS"))
     assert "Cut order is a suggestion" in labels and "Never cut past a STOP" in labels
     assert any(f"{plan.lifting_stops} STOP(S) FOR LIFTING" in t for t in _texts(dxf, "DIMENSIONS"))
     # In the list a stop comes right after its cut.
-    lines = [text for _kind, text in work_lines(plan)]
+    lines = [text for _kind, text in _plain_lines(plan, "en")]
     first = plan.lifting_steps[0]
     at = next(i for i, text in enumerate(lines) if text.startswith("STOP 1"))
     assert lines[at - 1].startswith(f"{first.after_cut}. ")
@@ -246,12 +280,105 @@ def test_the_drawing_numbers_every_cut_and_writes_out_every_stop():
 def test_the_drawing_shows_both_parts_and_where_to_move_the_stone():
     s = slab("LONG-4", 3300.0, 1000.0)
     (plan,) = suggest_cut_plans([s], [piece("P", 1648, 600, i) for i in (1, 2)], RULES)[0].slabs
-    dxf = slab_dxf_bytes(plan, RULES)
+    dxf = slab_dxf_bytes(plan, RULES, language="en")
     (long,) = [c for c in plan.cuts if c.parts]
     moves = _texts(dxf, "STONE_MOVES")
     assert f"move stone here (cut {long.order})" in moves
     assert any("MOVE STONE HERE" in t for t in moves)
-    listed = [text.strip() for kind, text in work_lines(plan) if kind == "part"]
+    listed = [text.strip() for kind, text in _plain_lines(plan, "en") if kind == "part"]
     assert [t.split(":")[0] for t in listed] == ["part 1", "part 2"]
     assert any("1 STONE MOVE(S)" in t for t in _texts(dxf, "DIMENSIONS"))
     assert slab_png_bytes(plan, RULES, dpi=50).startswith(b"\x89PNG")
+
+
+# ---------------------------------------------------------------------------
+# Persian drawings, and "#1" only where it says something
+# ---------------------------------------------------------------------------
+
+
+def test_persian_letters_are_joined_and_run_from_right_to_left():
+    # b-r-sh: beginning, end (r does not reach on), alone - seen from the left.
+    assert visual("برش", rtl=True) == "\ufeb5\ufeae\ufe91"
+    # The Persian letters p, ch, zh, k, g, y have their joined forms.
+    assert visual("گچ", rtl=True) == "\ufb7b\ufb94"
+    assert visual("لا", rtl=True) == "\ufefb"                        # lam-alef
+    assert "\u200c" not in visual("میلی‌متر", rtl=True)               # joins cut, not drawn
+    assert visual("(برش)", rtl=True) == "(\ufeb5\ufeae\ufe91)"         # brackets still close
+
+
+@pytest.mark.parametrize("value", ["1604", "1600 x 1400", "13.7%", "W-11", "Q*#7", "LF-62 #2",
+                                   "DEMO-0006-01"])
+def test_numbers_sizes_and_codes_stay_readable_inside_persian(value):
+    seen = visual(Words("fa")("group", group=value), rtl=True)
+    assert seen.startswith(value) and seen != value       # last in the sentence: far left
+    assert visual(alone(value), rtl=True) == value
+
+
+def test_every_word_exists_in_both_languages_and_in_the_font():
+    from fontTools.ttLib import TTFont
+    from matplotlib.font_manager import FontProperties, findfont
+    font = TTFont(findfont(FontProperties(family="DejaVu Sans"))).getBestCmap()
+    fields = lambda text: sorted(re.findall(r"{(\w+)}", text))
+    for key, (en, fa) in WORDS.items():
+        assert fields(en) == fields(fa), key
+    for text in [fa for _en, fa in WORDS.values()] + list(VALUES_FA.values()):
+        for ch in visual(text, rtl=True):
+            assert ch == "\n" or ord(ch) in font, (text, hex(ord(ch)))
+    with pytest.raises(ValueError):
+        Words("de")
+
+
+def test_drawings_are_persian_unless_english_is_asked_for():
+    s, pcs = _steps_job()
+    body = {
+        "slabs": [{"slab_id": s.slab_id, "length_cm": 302, "width_cm": 80,
+                   "status": "ok_to_cut", "material": "granite"}],
+        "pieces": [{"code": p.code, "length_cm": 100, "width_cm": p.width_mm / 10,
+                    "can_rotate": False} for p in pcs],
+        "rules": {"pieces_can_be_moved_between_cuts": True}, "objective": "with_lifting",
+    }
+
+    def drawing(**extra):
+        r = client.post(f"{URL}/dxf", json={**body, **extra})
+        assert r.status_code == 200, r.text
+        zf = zipfile.ZipFile(io.BytesIO(r.content))
+        assert zf.read("slab_01_STEP-1.png").startswith(b"\x89PNG")
+        return zf.read("slab_01_STEP-1.dxf")
+
+    fa, en = drawing(), drawing(language="en")
+    assert "پیش‌نویس" in _texts(fa, "DRAFT") and "DRAFT" in _texts(en, "DRAFT")
+    assert any(t.startswith("توقف 1: قطعه") for t in _texts(fa, "LIFTING"))
+    assert any(t.startswith("STOP 1: LIFT") for t in _texts(en, "LIFTING"))
+    doc = ezdxf.read(io.StringIO(fa.decode("utf-8")))
+    assert not doc.audit().errors
+    # Persian needs no font on the other computer: no text entity has any.
+    # Codes and cut numbers are normal texts.
+    normal = [t.dxf.text for t in doc.modelspace().query("TEXT")]
+    assert not any("\u0600" <= ch <= "\u06ff" for t in normal for ch in t)
+    assert {"A", "B", "C", "1", "2"} <= set(normal)
+    assert client.post(f"{URL}/dxf", json={**body, "language": "de"}).status_code == 422
+
+
+def test_outlined_text_has_the_asked_height_and_place():
+    areas = text_areas("H", 50.0, (100.0, 10.0), "right")
+    xs = [x for ring, _ in areas for x, _ in ring]
+    ys = [y for ring, _ in areas for _, y in ring]
+    assert max(xs) == pytest.approx(100.0) and min(ys) == pytest.approx(10.0)
+    assert max(ys) - min(ys) == pytest.approx(50.0, abs=0.5)
+    assert sum(len(holes) for _, holes in text_areas("8", 50.0, (0, 0))) == 2
+
+
+def test_the_number_after_a_code_is_only_shown_when_there_are_more():
+    slabs = [slab("ONE-1"), slab("ONE-2", 1200.0, 700.0)]
+    pcs = [piece("SOLO", 2900, 900), piece("PAIR", 1000, 600, 1), piece("PAIR", 1000, 600, 2),
+           piece("GONE", 900, 500, 1), piece("GONE", 9000, 500, 2)]
+    plan = suggest_cut_plans(slabs, pcs, RULES)[0]
+    labels = []
+    for language in ("fa", "en"):
+        labels = [t for name, data in export_files(plan, RULES, include_png=False, language=language)
+                  if name.endswith(".dxf") for t in _texts(data, "LABELS")]
+        assert "SOLO" in labels and "SOLO #1" not in labels
+        assert {"PAIR #1", "PAIR #2"} <= set(labels)
+        assert "GONE #1" in labels          # its second piece was not placed: still two
+    # The answer itself keeps the full name of every piece.
+    assert all(p.instance >= 1 for sp in plan.slabs for p in sp.pieces)

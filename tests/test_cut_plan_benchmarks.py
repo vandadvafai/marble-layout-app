@@ -63,6 +63,16 @@ def _stops_are_listed(option):
             assert not any(c["through_part"] for c in s["cuts"])
 
 
+def _unconfirmed_is_marked_and_never_alone(options):
+    """A plan that moves an unfinished part aside says so, and never comes
+    first: the best plan without it stands before it."""
+    assert options[0]["confirm_with_factory"] is False
+    for o in options:
+        aside = o["figures"]["parts_moved_aside"] > 0
+        assert o["confirm_with_factory"] is aside is (o["objective"] == "with_moved_part")
+        assert o["confirm_reason"].startswith("Confirm with the factory") is aside
+
+
 def _wall_checks(bench, n_pieces, n_slabs):
     body = without_positions(bench, keep_locked=False)
     assert all(p.get("can_rotate") is False for p in body["pieces"])     # no rotation
@@ -70,7 +80,8 @@ def _wall_checks(bench, n_pieces, n_slabs):
 
     # Run-out 100 (hard), lifting on: everything placed, no clash.
     options = _plan(body, LIFT)
-    best = options[0]
+    _unconfirmed_is_marked_and_never_alone(options)
+    best = min(options, key=lambda o: o["figures"]["pieces_not_placed"])
     _stops_are_listed(best)
     row = figures_row("ours, with lifting", best)
     assert (row["pieces"], row["not_placed"]) == (n_pieces, 0), best["unplaced"]
@@ -214,6 +225,7 @@ def test_real_floor_benchmark():
     best = _floor_checks(bench, len(bench["pieces"]), n, LIFT)
     assert best["figures"]["pieces_placed"] == 27 and not best["unplaced"], best["unplaced"]
     assert best["figures"]["run_out_clashes"] == 0
+    assert best["figures"]["slabs_used"] == 7 and not best["confirm_with_factory"]
     _stops_are_listed(best)
     # Every line over 3200 mm is split in parts with a stone move.
     f = best["figures"]

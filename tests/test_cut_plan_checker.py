@@ -216,6 +216,10 @@ def test_a_part_moved_aside_is_replayed_and_has_to_be_really_separated():
     steps = [_aside(1, 1, "C#1", room=[2, 3]), _lift(3, "B#1", stop=2, room=[4])]
     good = check(cuts, lifting=steps)
     assert good.passed, [e.message for e in good.errors]
+    # The mark "confirm with the factory" may not be left off.
+    quiet = hand_plan(SLAB, placed, cuts, lifting=steps)
+    quiet.confirm_with_factory = quiet.slabs[0].confirm_with_factory = False
+    assert "lifting_steps" in _rules_hit(checker.check_plan([SLAB], [A, b, c], LIFT, quiet))
     # Without the stops nothing runs through anything.
     fixed = [cut.model_copy(update={
         "through_part": False, "stops_inside_slab": not cut.edge_to_edge}) for cut in cuts]

@@ -26,9 +26,10 @@ DefectAction = Literal["avoid", "show", "ask"]
 OffcutClass = Literal["keep_as_stock", "return_to_customer", "sample", "discard"]
 Objective = Literal[
     "least_waste", "largest_offcut", "fewest_cuts", "with_approval",
-    "with_lifting",
+    "with_lifting", "with_moved_part",
 ]
 LiftAction = Literal["lift_piece", "move_part"]
+Language = Literal["fa", "en"]
 SlabStatus = Literal["ok_to_cut", "cracked_ok", "checked_ok", "not_cleared"]
 Pattern = Literal["random", "fixed", "vein_matched", "bookmatch"]
 Rotation = Literal[0, 90, 180, 270]
@@ -261,6 +262,9 @@ class SlabPlan(_Out):
     cuts: list[Cut] = Field(default_factory=list)
     lifting_steps: list[LiftingStep] = Field(default_factory=list)
     lifting_stops: int = 0
+    # True = an unfinished part has to be moved aside. The factory has not
+    # confirmed that it works that way: confirm with the factory first.
+    confirm_with_factory: bool = False
     stone_moves: int = 0
     offcuts: list[OffcutOut] = Field(default_factory=list)
     defects: list[DefectOut] = Field(default_factory=list)
@@ -343,6 +347,10 @@ class PlanOption(_Out):
     lifting: bool = False
     # Why an option with lifting is offered ("places 9 more pieces", ...).
     lifting_reason: str = ""
+    # True = the plan needs a "move_part" step, which the factory has not
+    # confirmed. The best plan without it is always offered as well, first.
+    confirm_with_factory: bool = False
+    confirm_reason: str = ""
     figures: OptionFigures = Field(default_factory=OptionFigures)
     slabs: list[SlabPlan] = Field(default_factory=list)
     unplaced: list[UnplacedPiece] = Field(default_factory=list)
@@ -423,3 +431,5 @@ class CutPlanDxfRequest(_In):
     # approved the plan in the OS. Without it every drawing says DRAFT.
     approved: bool = False
     spread_for_blade: bool = True
+    # The language on the drawings: Persian or English.
+    language: Language = "fa"

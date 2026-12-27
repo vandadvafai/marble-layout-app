@@ -72,6 +72,7 @@ def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
         used += p.length_mm * p.width_mm
     area = spec.length_mm * spec.width_mm
     lifts = len({st.after_cut for st in lifting})
+    asides = sum(st.action == "move_part" for st in lifting)
     shared = sum(1 for c in cuts if c.shared)
     stops = sum(1 for c in cuts if c.stops_inside_slab)
     n_out = sum(1 for p in pieces if p.outside_usable_mm > 0)
@@ -86,17 +87,18 @@ def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
                   waste_pct=100 * (1 - used / area), shared_cuts=shared,
                   cuts_stopping_inside=stops, run_out_clashes=clashes,
                   pieces_outside_usable=n_out,
-                  lifting_steps=list(lifting), lifting_stops=lifts)
+                  lifting_steps=list(lifting), lifting_stops=lifts,
+                  confirm_with_factory=asides > 0)
     return PlanOption(
         objective="least_waste", slabs=[sp], unplaced=list(unplaced),
         stays_inside_usable=n_out == 0, lifting=lifts > 0,
+        confirm_with_factory=asides > 0,
         needs_approval=n_app > 0 or not spec.size_confirmed,
         figures=OptionFigures(pieces_placed=len(pieces), pieces_not_placed=len(unplaced),
                               slabs_used=1, cuts=len(cuts), shared_cuts=shared,
                               cuts_stopping_inside=stops, run_out_clashes=clashes,
                               pieces_outside_usable=n_out, lifting_stops=lifts,
-                              parts_moved_aside=sum(
-                                  st.action == "move_part" for st in lifting),
+                              parts_moved_aside=asides,
                               pieces_needing_approval=n_app,
                               slabs_needing_approval=0 if spec.size_confirmed else 1),
     )

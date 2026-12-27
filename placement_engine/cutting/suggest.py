@@ -102,6 +102,8 @@ Rect = tuple[float, float, float, float]
 OBJECTIVES = ("least_waste", "largest_offcut", "fewest_cuts")
 OBJECTIVE_APPROVAL = "with_approval"
 OBJECTIVE_LIFTING = "with_lifting"
+OBJECTIVE_MOVED_PART = "with_moved_part"
+CONFIRM = "Confirm with the factory"
 PATTERNS_SUPPORTED = ("random", "fixed", "vein_matched")
 
 # Free rectangles thinner than this are numerical dust, not stone.
@@ -1273,6 +1275,7 @@ def build_slab_plan(
     geo: Optional[_SlabGeo] = None,
     moves: Optional[dict[str, tuple[float, float]]] = None,
     allow_partial: bool = False,
+    may_move_parts: bool = True,
 ) -> tuple[Optional[SlabPlan], list[str]]:
     """Full plan for one slab from ``(piece, x, y, w, h, rotation)``
     placements. Returns ``(None, problems)`` if the layout cannot be cut.
@@ -1306,7 +1309,7 @@ def build_slab_plan(
     if rules.may_move:
         cuts, steps, problems = derive_cuts_lifting(
             geo.frame, rects, rules.blade, rules.run_out, policy, max_len,
-            rules.run_out_is_hard, blockers, allow_partial, limits,
+            rules.run_out_is_hard, blockers, allow_partial, limits, may_move_parts,
         )
     else:
         cuts, problems = derive_cuts(
@@ -1361,6 +1364,11 @@ def build_slab_plan(
                if not rules.run_out_is_hard else "")
         )
     slab_warnings.extend(step.text for step in lifting)
+    to_confirm = any(step.action == MOVE_PART for step in lifting)
+    if to_confirm:
+        slab_warnings.append(
+            f"{CONFIRM}: on this slab an unfinished part has to be moved aside."
+        )
     for c in cuts_out:
         if c.stone_moves:
             slab_warnings.append(
@@ -1398,6 +1406,7 @@ def build_slab_plan(
         ),
         pieces=pieces_out, cuts=cuts_out,
         lifting_steps=lifting, lifting_stops=len({step.after_cut for step in lifting}),
+        confirm_with_factory=to_confirm,
         stone_moves=sum(c.stone_moves for c in cuts_out),
         offcuts=offcut_models(geo, rects + blockers, cuts, rules),
         defects=[
@@ -1552,7 +1561,7 @@ def _designer_may_cover(d) -> bool:
 
 def _lock_pieces(
     geos: Sequence[_SlabGeo], pieces: Sequence[PieceSpec],
-    plannable: Sequence[int], rules: CuttingRules,
+    plannable: Sequence[int], rules: CuttingRules, may_move_parts: bool = True,
 ):
     """Put the vein-locked pieces where they are.
 
@@ -1657,6 +1666,7 @@ def _lock_pieces(
                         probe_rects + ([rect] if p.needs_straight_cuts else []),
                         blade, rules.run_out,
                         blockers=probe_blockers + ([] if p.needs_straight_cuts else cover),
+                        may_move_parts=may_move_parts,
                     )
                     clash = bool(problems)
                 elif p.needs_straight_cuts:
@@ -1724,35 +1734,65 @@ def suggest_cut_plans(
     def rank(o: PlanOption) -> tuple[int, int]:
         return o.figures.pieces_not_placed, o.figures.slabs_used
 
+    def best_of(options: Sequence[PlanOption]) -> Optional[PlanOption]:
+        return min(options, key=lambda o: (o.needs_approval, *rank(o)), default=None)
+
+    def gains(o: PlanOption, over: PlanOption) -> str:
+        more = over.figures.pieces_not_placed - o.figures.pieces_not_placed
+        fewer = over.figures.slabs_used - o.figures.slabs_used
+        return " and ".join(
+            ([f"places {more} more piece(s)"] if more > 0 else [])
+            + ([f"saves {fewer} slab(s)"] if fewer > 0 else [])
+        )
+
+    def offer(o: PlanOption, objective: str, over: PlanOption, **extra) -> PlanOption:
+        return o.model_copy(update={
+            "objective": objective,
+            "also_best_for": [n for n in dict.fromkeys((o.objective, *o.also_best_for))
+                              if n != OBJECTIVE_APPROVAL],
+            "lifting_reason": (
+                f"With lifting {gains(o, over)}: the operator stops the blade "
+                f"{o.figures.lifting_stops} time(s)."
+            ), **extra,
+        })
+
     # Offered only when it places more pieces or saves a slab.
     base = without[0]
-    found = next((
-        o for o in sorted(
-            (o for o in lifted if o.lifting), key=lambda o: (o.needs_approval, *rank(o)),
-        )
-        if rank(o) < rank(base)
-    ), None)
+    lifted = [o for o in lifted if o.lifting and rank(o) < rank(base)]
+    found = best_of(lifted)
     if found is None:
         return without
-    gains = []
-    more = base.figures.pieces_not_placed - found.figures.pieces_not_placed
-    fewer = base.figures.slabs_used - found.figures.slabs_used
-    if more > 0:
-        gains.append(f"places {more} more piece(s)")
-    if fewer > 0:
-        gains.append(f"saves {fewer} slab(s)")
-    best = found.model_copy(update={
-        "objective": OBJECTIVE_LIFTING,
-        "also_best_for": [o for o in dict.fromkeys((found.objective, *found.also_best_for))
-                          if o != OBJECTIVE_APPROVAL],
-        "lifting_reason": (
-            f"With lifting {' and '.join(gains)}: the operator stops the blade "
-            f"{found.figures.lifting_stops} time(s)."
-        ),
-    })
-    options = [best, *without]
-    if best.figures.pieces_needing_approval > base.figures.pieces_needing_approval:
-        options = [base, best, *without[1:]]     # nothing to approve comes first
+    moved: Optional[PlanOption] = None
+    if found.confirm_with_factory:
+        # The factory has not confirmed moving an unfinished part aside.
+        # Look for the best plan that only lifts finished pieces; the other
+        # one is offered next to it if it still gains something.
+        moved = found
+        found = best_of([
+            o for o in (*lifted, *_suggest(
+                slabs, pieces, rules, 3, piece_spacing_mm, pattern, may_move_parts=False,
+            ))
+            if o.lifting and not o.confirm_with_factory and rank(o) < rank(base)
+        ])
+        safe = found or base
+        if rank(moved) < rank(safe):
+            moved = offer(
+                moved, OBJECTIVE_MOVED_PART, base,
+                confirm_reason=(
+                    f"{CONFIRM}: an unfinished part has to be moved aside "
+                    f"{moved.figures.parts_moved_aside} time(s). Compared with the best "
+                    f"plan without that, it {gains(moved, safe)}."
+                ),
+            )
+        else:
+            moved = None
+    options = list(without)
+    if found is not None:
+        # Nothing to approve comes first.
+        asks = found.figures.pieces_needing_approval > base.figures.pieces_needing_approval
+        options.insert(1 if asks else 0, offer(found, OBJECTIVE_LIFTING, base))
+    if moved is not None:
+        options.insert(2 if options[0] is base and found is not None else 1, moved)
     return options[:max(1, min(max_options, 3))]
 
 
@@ -1763,13 +1803,17 @@ def _suggest(
     max_options: int,
     piece_spacing_mm: Optional[float],
     pattern: str,
+    may_move_parts: bool = True,
 ) -> list[PlanOption]:
     """The options for one way of working: without lifting, or with it
-    when ``rules.may_move``."""
+    when ``rules.may_move``. ``may_move_parts=False``: with lifting, but
+    no unfinished part is moved aside."""
     spacing = max(rules.blade, piece_spacing_mm or 0.0)
     geos = [_SlabGeo(s, rules) for s in slabs]
     plannable, rejected = _prescreen(slabs, pieces, rules, pattern)
-    fixed, locked_out, floating, moves = _lock_pieces(geos, pieces, plannable, rules)
+    fixed, locked_out, floating, moves = _lock_pieces(
+        geos, pieces, plannable, rules, may_move_parts,
+    )
     rejected = rejected + locked_out
 
     # Keep the blade run-out clear, or pack tight and count the clashes.
@@ -1805,7 +1849,7 @@ def _suggest(
             slab_cache[key] = build_slab_plan(
                 st.spec,
                 [(pieces[pi], x, y, w, h, rot) for pi, x, y, w, h, rot in layout],
-                rules, policy, st.geo, moves,
+                rules, policy, st.geo, moves, may_move_parts=may_move_parts,
             )
         return slab_cache[key][0]
 
@@ -1837,22 +1881,30 @@ def _suggest(
         seen_layouts.add(layout_sig)
         for policy in policies:
             plans: list[SlabPlan] = []
-            ok = True
+            layouts = []
+            dropped: list[tuple[int, str]] = []
             for st in states:
                 if not st.placed:
                     continue
-                plan = slab_plan(st, tuple(sorted(st.placed)), policy)
+                layout = tuple(sorted(st.placed))
+                plan = slab_plan(st, layout, policy)
+                if plan is None and not may_move_parts:
+                    # The same pieces may still fit in another way.
+                    layout, plan, out = fit_most(st.idx, layout, zone, allow_ask)
+                    dropped += [(pi, (
+                        f"On slab {st.spec.slab_id!r} it can only be cut if an "
+                        "unfinished part is moved aside."
+                    )) for pi in out]
                 if plan is None:
-                    ok = False
                     break
                 plans.append(plan)
-            if not ok:
-                continue
-            add_candidate(
-                layout_sig, plans, sorted(rejected + unplaced),
-                [st.spec.slab_id for st in states if not st.placed],
-                zone=zone, allow_ask=allow_ask,
-            )
+                layouts.append((st.idx, layout))
+            else:
+                add_candidate(
+                    tuple(layouts), plans, sorted(rejected + unplaced + dropped),
+                    [st.spec.slab_id for st in states if not st.placed],
+                    zone=zone, allow_ask=allow_ask,
+                )
 
     def effort(plan: SlabPlan) -> tuple:
         return (
@@ -1863,7 +1915,7 @@ def _suggest(
 
     better_slabs: dict[tuple, tuple] = {}
 
-    def lay_out_again(si: int, layout, plan: SlabPlan, zone: int, allow_ask: bool):
+    def lay_out_again(si: int, layout, plan: Optional[SlabPlan], zone: int, allow_ask: bool):
         """The same pieces on the same slab, placed so that the operator
         has fewer stone moves and stops. Never further outside."""
         key = (si, frozenset(row[0] for row in layout), zone, allow_ask)
@@ -1875,7 +1927,9 @@ def _suggest(
         loose = sorted(row[0] for row in layout if row[0] not in locked)
         best = (layout, plan)
 
-        def score(p: SlabPlan) -> tuple:
+        def score(p: Optional[SlabPlan]) -> tuple:
+            if p is None:
+                return (math.inf,)
             needing = sum(1 for q in p.pieces if q.needs_approval)
             return (needing, *effort(p), p.pieces_outside_usable, p.run_out_clashes)
 
@@ -1905,6 +1959,25 @@ def _suggest(
                                 best = (new, got)
         better_slabs[key] = best
         return best
+
+    def fit_most(si: int, layout, zone: int, allow_ask: bool):
+        """The same slab without moving a part aside: all its pieces if
+        they fit in another way, otherwise without the smallest free piece
+        that makes it possible. ``(layout, plan, pieces left out)``."""
+        new, plan = lay_out_again(si, layout, None, zone, allow_ask)
+        if plan is not None:
+            return new, plan, []
+        locked = {row[0] for row in fixed if row[1] == si}
+        loose = sorted(
+            (row for row in layout if row[0] not in locked and len(layout) > 1),
+            key=lambda row: (row[3] * row[4], row[0]),
+        )
+        for row in loose:
+            rest = tuple(r for r in layout if r is not row)
+            new, plan = lay_out_again(si, rest, None, zone, allow_ask)
+            if plan is not None:
+                return new, plan, [row[0]]
+        return layout, None, []
 
     def improve(cand: dict) -> None:
         layouts, plans, changed = [], [], False
@@ -1991,6 +2064,7 @@ def _suggest(
                     ),
                     approved=False,
                     lifting=figures.lifting_stops > 0,
+                    confirm_with_factory=figures.parts_moved_aside > 0,
                 )
                 option.check = checker.check_plan(
                     slabs, pieces, rules, option, pattern=pattern,

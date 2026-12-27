@@ -719,6 +719,17 @@ def check_plan(
             f"The plan says it needs {'' if plan.lifting else 'no '}lifting, but "
             f"it has {totals['lifts']} stop(s).",
         )
+    for where, claimed, asides in (
+        ("The plan", plan.confirm_with_factory, totals["asides"]),
+        *((f"Slab {sp.slab_id!r}", sp.confirm_with_factory,
+           sum(st.action == "move_part" for st in sp.lifting_steps)) for sp in plan.slabs),
+    ):
+        if claimed != (asides > 0):
+            report.error(
+                "lifting_steps",
+                f"{where} moves {asides} unfinished part(s) aside and must "
+                f"{'' if asides else 'not '}be marked confirm_with_factory.",
+            )
     if plan.stays_inside_usable != (totals["outside"] == 0):
         report.error(
             "figures",

@@ -7,7 +7,9 @@ numpy>=1.24
 scipy>=1.10
 typer>=0.9
 pytest>=7.0
-matplotlib>=3.7
+# Below 3.11: newer versions join and turn Persian letters themselves,
+# which placement_engine/cutting/drawing_text.py already does.
+matplotlib>=3.7,<3.11
 ezdxf>=1.0
 streamlit>=1.30
 reportlab>=4.0
