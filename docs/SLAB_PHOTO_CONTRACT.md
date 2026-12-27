@@ -76,6 +76,13 @@ about the stone's colour. The table, its rails and its yellow rollers are not
 stone. `stone_outline_confidence` (0 to 1) says how clearly stone and table
 differ along the edge; below 0.25 a warning asks you to check the outline.
 
+The stone is taken to have four straight sides. A straight line is fitted to
+each, and a notch that a **dark vein** cuts into the edge is filled when the
+stone's edge can still be seen along that line; a warning names the sides. Where
+the table shows through (a **broken corner**, a torn edge) the gap stays. When in
+doubt it stays, which leads to an inspection. A chip less than about 5 cm deep
+with backing mesh across it can be taken for a vein.
+
 `stone_corners_mm` are the four corners of the box around the stone. A corner
 that has broken off is still where the stone's corner was.
 
@@ -88,6 +95,10 @@ may be outside the picture).
 |---|---|---|
 | blue | broken, cannot be fixed | found and used |
 | black, white | broken, fixable with resin | **not supported yet** (no samples); listed in `sticker_colours_not_supported` and in a warning on every answer |
+
+Stickers are looked for on the photo at full size (0.264583 mm per pixel; only
+finer photos are reduced): a disc of about 7 to 28 mm, on the stone or within
+15 mm of its edge.
 
 Each blue sticker comes back with its position, `colour`, `confidence` (0 to
 1) and a `kind`:
@@ -121,16 +132,25 @@ Read from the Farsi text, returned under `note`:
 |---|---|
 | `sides` | `top`, `bottom`, `left`, `right` |
 | `corners` | e.g. `top_right` |
-| `problems` | `broken`, `crack`, `chipped` |
+| `in_middle` | `true` when the note says "middle" |
+| `problems` | `broken`, `crack`, `chipped`, `damage`, `hole`, `vein`, `uneven_thickness` |
+| `severity` | `severe`, `minor`, or `null` |
 | `repairable` | `true`, `false`, or `null` when the note does not say |
-| `size_not_reduced` | `true` when the note says the damage was not taken off the size |
+| `size_not_reduced` | `true` when the note says the damage was not taken off the size, and does not also say that it was |
+| `size_reduced` | `true` when the note says the size was reduced |
+| `size_before_reduction_cm`, `usable_size_cm` | sizes written in the note, as `[a, b]`, or `null` |
+| `thickness`, `thickness_unit` | the number written after "thickness", and `cm` / `mm` if a unit was written |
 | `unread_text` | words that were not understood; also returned as a warning |
 
-A side or corner named in the note moves the rectangle away from that side.
-If both opposite sides are named, the rectangle is centred.
+The stickers decide where the rectangle goes; the note is only a hint. A side or
+corner named in the note moves the rectangle **half** of the free way from that
+side, and only when no corner sticker lies on that side or the opposite one. If
+both sides are damaged, the rectangle is centred.
 
 **"Size not reduced"** does not shrink the rectangle. The warning
-`designer must decide the size` is added.
+`designer must decide the size` is added. If the note says both "size reduced"
+and "size not reduced 183*255", the second is the size **before** the reduction:
+the stock size is already the reduced one, so there is no warning.
 
 ## The usable rectangle
 
@@ -226,10 +246,10 @@ note              = ترک گوشه بالا چپ، غیر قابل ترمیم
 ```json
 {
   "contract_version": "1",
-  "engine_version": "0.1.41",
+  "engine_version": "0.1.42",
   "units": "mm, origin top-left of the photo, x right, y down",
   "approved": false,
-  "sha256": "bc860def20f20c9d65e4b8230aec2193009748a4cf3eecd12d5d725e294b6886",
+  "sha256": "18447d4d3dc1f47e05f326b1b77062f0cbeebc5c24709f0ad23d8ff0991b084b",
   "image_width_px": 2600,
   "image_height_px": 1800,
   "mm_per_px": 1.0,
@@ -237,7 +257,7 @@ note              = ترک گوشه بالا چپ، غیر قابل ترمیم
   "stock_length_mm": 1400.0,
   "stock_width_mm": 1100.0,
   "defect_policy": "avoid",
-  "stone_outline_mm": [[354.2, 206.9], [1801.6, 206.9], [2178.6, 625.1], "..."],
+  "stone_outline_mm": [[354.2, 206.9], [1801.6, 206.9], [2180.8, 627.2], "..."],
   "stone_outline_confidence": 1.0,
   "stone_corners_mm": {
     "top_left": [352.1, 206.9], "top_right": [2247.9, 206.9],
@@ -245,15 +265,15 @@ note              = ترک گوشه بالا چپ، غیر قابل ترمیم
   },
   "stickers": [
     {"id": "blue-1", "x_mm": 500.5, "y_mm": 280.5, "colour": "blue",
-     "confidence": 0.99, "diameter_mm": 11.1, "kind": "edge_corner",
+     "confidence": 1.0, "diameter_mm": 11.1, "kind": "edge_corner",
      "corner": "top_left", "edge_distance_mm": 73.6,
      "inside_rectangle": false, "show_customer_before_use": false},
     {"id": "blue-2", "x_mm": 2150.5, "y_mm": 900.5, "colour": "blue",
-     "confidence": 0.99, "diameter_mm": 11.1, "kind": "other",
-     "corner": null, "edge_distance_mm": 94.4,
+     "confidence": 1.0, "diameter_mm": 11.1, "kind": "other",
+     "corner": null, "edge_distance_mm": 93.3,
      "inside_rectangle": false, "show_customer_before_use": false},
     {"id": "blue-3", "x_mm": 1300.5, "y_mm": 1540.5, "colour": "blue",
-     "confidence": 0.99, "diameter_mm": 11.1, "kind": "other",
+     "confidence": 1.0, "diameter_mm": 11.1, "kind": "other",
      "corner": null, "edge_distance_mm": 57.4,
      "inside_rectangle": false, "show_customer_before_use": false}
   ],
@@ -263,10 +283,13 @@ note              = ترک گوشه بالا چپ، غیر قابل ترمیم
   "note": {
     "text": "ترک گوشه بالا چپ، غیر قابل ترمیم",
     "sides": [], "corners": ["top_left"], "problems": ["crack"],
-    "repairable": false, "size_not_reduced": false, "unread_text": ""
+    "severity": null, "in_middle": false, "repairable": false,
+    "size_not_reduced": false, "size_reduced": false,
+    "size_before_reduction_cm": null, "usable_size_cm": null,
+    "thickness": null, "thickness_unit": null, "unread_text": ""
   },
   "usable_rectangle": {
-    "x_mm": 610.1, "y_mm": 438.9, "size_x_mm": 1400.0, "size_y_mm": 1100.0,
+    "x_mm": 482.1, "y_mm": 360.9, "size_x_mm": 1400.0, "size_y_mm": 1100.0,
     "length_mm": 1400.0, "width_mm": 1100.0, "length_along": "x",
     "rotated": false, "inside_stone": true, "clear_of_damaged_corners": true
   },
@@ -288,8 +311,8 @@ What to notice:
 - The sticker by the top-left corner is an **edge corner sticker**: the
   rectangle stays out of it. The other two are ordinary stickers and were kept
   out as well, because the policy is `avoid`.
-- The note names the top-left corner, so the rectangle sits as far from the
-  top and the left as the stone and the stickers allow.
+- The note names the top-left corner too. A sticker already marks it, so the
+  note changes nothing.
 - With stock size 190 x 135 cm the same photo answers `needs_inspection`
   ("stone is smaller than the stock size"), still shows a 1900 x 1350 mm
   rectangle, and offers the hint `shorter_length: 1330 x 1350 mm`.

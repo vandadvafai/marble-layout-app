@@ -18,7 +18,7 @@ PHOTO_MM = (2600.0, 1800.0)          # width, height of the made-up photo
 # BGR colours.
 LIGHT_STONE = (228, 232, 232)
 DARK_STONE = (34, 30, 30)
-STICKER_BLUE = (135, 88, 74)         # hue about 112: a blue sticker
+STICKER_BLUE = (150, 81, 41)         # hue 109, saturation 185: as on real photos
 YELLOW = (60, 205, 232)
 
 

@@ -14,7 +14,10 @@ stone, so light and dark stone are handled the same way:
 4. the largest piece that covers the middle is kept, thin strips sticking
    out of it (a rail of the same colour) are cut off, and holes (stickers,
    marks, veins) are filled;
-5. its edge is returned as a polygon in pixels of the full photo.
+5. a straight line is fitted to each of the four sides, and notches that
+   dark veins cut into the edge are filled (see ``sides``). A corner that
+   has really broken off stays as it is;
+6. its edge is returned as a polygon in pixels of the full photo.
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from typing import Optional
 
 import cv2
 import numpy as np
+
+from placement_engine.slab_photo.sides import straighten
 
 # Working width in pixels: enough for a stone edge good to a few mm.
 WORK_WIDTH = 1200
@@ -46,6 +51,8 @@ class StoneOutline:
     # Borders of the photo the stone reaches ("top", "bottom", "left",
     # "right"): part of the stone may be outside the picture there.
     touches: list[str] = field(default_factory=list)
+    # Sides where a notch was taken for a dark vein and filled.
+    filled_sides: list[str] = field(default_factory=list)
 
 
 def yellow_mask(bgr: np.ndarray) -> np.ndarray:
@@ -89,13 +96,16 @@ def _fill_holes(mask: np.ndarray) -> np.ndarray:
     return out
 
 
-def find_stone(bgr: np.ndarray, full_width: Optional[int] = None) -> Optional[StoneOutline]:
+def find_stone(
+    bgr: np.ndarray, full_width: Optional[int] = None, mm_per_px: Optional[float] = None,
+) -> Optional[StoneOutline]:
     """The stone in the picture, or ``None`` when nothing in the middle
     stands out from the table.
 
     ``bgr`` may already be a reduced copy of the photo; ``full_width`` is
     then the width of the full photo, so the outline comes back in
-    full-resolution pixels.
+    full-resolution pixels. ``mm_per_px`` is the scale of ``bgr``;
+    without it the sides are not straightened.
     """
     h0, w0 = bgr.shape[:2]
     full_width = full_width or w0
@@ -173,6 +183,12 @@ def find_stone(bgr: np.ndarray, full_width: Optional[int] = None) -> Optional[St
     stone = cv2.morphologyEx(padded, cv2.MORPH_CLOSE, nick)[pad:-pad, pad:-pad]
     stone = _fill_holes(_largest_component(stone, centre))
 
+    lab = cv2.cvtColor(work, cv2.COLOR_BGR2LAB).astype(np.float32)
+    filled: list[str] = []
+    if mm_per_px:
+        straight = straighten(stone, lab, mm_per_px * w0 / w)
+        stone, filled = straight.mask, straight.filled
+
     area_share = float(np.count_nonzero(stone)) / (h * w)
     if area_share < 0.08:
         return None
@@ -186,7 +202,6 @@ def find_stone(bgr: np.ndarray, full_width: Optional[int] = None) -> Optional[St
     points = _clockwise_from_top_left(points)
 
     # Confidence: how different stone and table are along the edge.
-    lab = cv2.cvtColor(work, cv2.COLOR_BGR2LAB).astype(np.float32)
     ring_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
     inner = cv2.subtract(stone, cv2.erode(stone, ring_k))
     outer = cv2.subtract(cv2.dilate(stone, ring_k), stone)
@@ -205,7 +220,7 @@ def find_stone(bgr: np.ndarray, full_width: Optional[int] = None) -> Optional[St
             ("left", xs.min() <= b + 2), ("right", xs.max() >= w - 1 - b - 2),
         ) if reached
     ]
-    return StoneOutline(points, area_share, round(confidence, 2), stone, scale, touches)
+    return StoneOutline(points, area_share, round(confidence, 2), stone, scale, touches, filled)
 
 
 def _clockwise_from_top_left(points: list[tuple[float, float]]) -> list[tuple[float, float]]:

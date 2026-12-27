@@ -945,7 +945,20 @@ def piece_model(
             + ("" if d.size_known else
                " The size of the damage is not known - please measure it.")
         )
-    needs = cls == 2 or bool(asked)
+    # Only a vein-locked piece can lie over a blue sticker: the designer
+    # put it there, so it stays and a person decides.
+    over = [
+        d for d in geo.spec.defects
+        if p.vein_locked and _designer_may_cover(d) and shape_hits_defect(shape, d)
+    ]
+    for d in over:
+        warnings.append(
+            f"The designer placed this vein-locked piece over defect {d.defect_id!r} "
+            f"({d.type.strip()}). It was kept there: needs approval."
+            + ("" if d.size_known else
+               " The size of the damage is not known - please measure it.")
+        )
+    needs = cls == 2 or bool(asked) or bool(over)
     if needs:
         flags.append(FLAG_NEEDS_APPROVAL)
     if p.vein_locked:
@@ -1306,6 +1319,12 @@ def _prescreen(
     return plannable, rejected
 
 
+def _designer_may_cover(d) -> bool:
+    """A blue sticker. Not a polygon: that is the shape of stone that has
+    broken off, and there is nothing there to cut."""
+    return d.action == "avoid" and d.type.strip().lower() == "blue" and not d.polygon
+
+
 def _lock_pieces(
     geos: Sequence[_SlabGeo], pieces: Sequence[PieceSpec],
     plannable: Sequence[int], rules: CuttingRules,
@@ -1315,7 +1334,8 @@ def _lock_pieces(
     Locked pieces that were drawn touching share a cut: they are moved
     apart by the blade width where there is room, and every such move is
     reported. Apart from that a locked piece is never moved: one that
-    breaks a hard rule is reported instead.
+    breaks a hard rule is reported instead. One that lies over a blue
+    sticker stays there and needs approval.
     """
     idx_by_id = {g.spec.slab_id: i for i, g in enumerate(geos)}
     blade = rules.blade
@@ -1382,7 +1402,8 @@ def _lock_pieces(
                 )
             if reason is None:
                 for d in geo.spec.defects:
-                    if d.action == "avoid" and shape_hits_defect(shape, d):
+                    if (d.action == "avoid" and not _designer_may_cover(d)
+                            and shape_hits_defect(shape, d)):
                         reason = (
                             f"Its locked position lies over defect {d.defect_id!r} "
                             f"({d.type.strip() or 'marked avoid'}) on slab {sid!r}."
@@ -1613,7 +1634,15 @@ def suggest_cut_plans(
 
     # Options in which no piece needs approval come first; one of them is
     # always offered if such a plan exists.
-    no_approval = [c for c in candidates if c["figures"].pieces_needing_approval == 0]
+    # (A locked piece that needs approval where it is needs it in every
+    # plan, so it does not count here.)
+    unavoidable = min(
+        (c["figures"].pieces_needing_approval for c in candidates), default=0,
+    ) if fixed else 0
+    no_approval = [
+        c for c in candidates
+        if c["figures"].pieces_needing_approval <= unavoidable
+    ]
     pool = no_approval or candidates
     options: list[PlanOption] = []
     by_sig: dict[tuple, PlanOption] = {}
@@ -1637,7 +1666,7 @@ def suggest_cut_plans(
         best = options[0].figures
         asking = [
             c for c in candidates
-            if c["figures"].pieces_needing_approval > 0 and (
+            if c["figures"].pieces_needing_approval > unavoidable and (
                 c["figures"].pieces_not_placed, c["figures"].slabs_used,
             ) < (best.pieces_not_placed, best.slabs_used)
         ]

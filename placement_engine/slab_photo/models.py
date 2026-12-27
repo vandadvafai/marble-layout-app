@@ -47,7 +47,20 @@ class NoteOut(_Out):
     corners: list[str] = Field(default_factory=list)
     problems: list[str] = Field(default_factory=list)
     repairable: Optional[bool] = None
+    # "severe" / "minor", when the note says so.
+    severity: Optional[Literal["severe", "minor"]] = None
+    # The damage or the vein is in the middle of the slab.
+    in_middle: bool = False
+    # The size was not reduced for the damage: the designer must decide.
+    # False when the note also says that it was reduced.
     size_not_reduced: bool = False
+    size_reduced: bool = False
+    # Sizes written in the note, as written (cm).
+    size_before_reduction_cm: Optional[tuple[float, float]] = None
+    usable_size_cm: Optional[tuple[float, float]] = None
+    # Thickness as written, and its unit if one was written (cm / mm).
+    thickness: Optional[float] = None
+    thickness_unit: Optional[Literal["cm", "mm"]] = None
     unread_text: str = ""
 
 

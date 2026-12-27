@@ -29,8 +29,10 @@ from placement_engine.slab_photo.scale import SOURCE_UNKNOWN, read_header, resol
 from placement_engine.slab_photo.settings import PhotoSettings
 from placement_engine.slab_photo.stickers import find_blue_stickers
 
-# The photo is read at up to this many mm per pixel: fine enough to see
-# the shape of a 12 mm sticker, small enough to be quick.
+# Stickers are looked for on the photo at up to this many mm per pixel:
+# full size at 96 DPI (0.264583). Only a finer photo is reduced.
+STICKER_WORK_MM_PER_PX = 0.28
+# The outline and the overlays use a smaller copy, up to this.
 WORK_MM_PER_PX = 1.1
 # Coarser than this, a 12 mm sticker is too few pixels to recognise.
 STICKER_MM_PER_PX = 1.5
@@ -52,19 +54,34 @@ class Decoded:
     factor: int              # full-resolution pixels per pixel of ``bgr``
 
 
-def _decode(data: bytes, mm_per_px: Optional[float]) -> Decoded:
-    factor = 1
+def _factor(mm_per_px: Optional[float], limit: float) -> int:
     if mm_per_px:
         for f in (8, 4, 2):
-            if mm_per_px * f <= WORK_MM_PER_PX:
-                factor = f
-                break
+            if mm_per_px * f <= limit:
+                return f
+    return 1
+
+
+def _decode(data: bytes, mm_per_px: Optional[float]) -> Decoded:
+    factor = _factor(mm_per_px, STICKER_WORK_MM_PER_PX)
     buf = np.frombuffer(data, np.uint8)
     flag = _REDUCED.get(factor, cv2.IMREAD_COLOR)
     bgr = cv2.imdecode(buf, flag) if len(buf) else None
     if bgr is None:
         raise PhotoInputError("The image could not be read.")
     return Decoded(bgr, factor)
+
+
+def _smaller(picture: Decoded, mm_per_px: float) -> Decoded:
+    """The copy the outline and the overlay are made from."""
+    k = _factor(mm_per_px, WORK_MM_PER_PX) // picture.factor
+    if k <= 1:
+        return picture
+    h, w = picture.bgr.shape[:2]
+    # Whole blocks only, so that a pixel stays exactly k pixels wide.
+    block = picture.bgr[:h - h % k, :w - w % k]
+    small = cv2.resize(block, (w // k, h // k), interpolation=cv2.INTER_AREA)
+    return Decoded(small, picture.factor * k)
 
 
 def analyse_photo(
@@ -102,7 +119,12 @@ def analyse_photo(
         note=NoteOut(
             text=reading.text, sides=reading.sides, corners=reading.corners,
             problems=reading.problems, repairable=reading.repairable,
-            size_not_reduced=reading.size_not_reduced, unread_text=reading.unread,
+            severity=reading.severity, in_middle=reading.in_middle,
+            size_not_reduced=reading.size_not_reduced, size_reduced=reading.size_reduced,
+            size_before_reduction_cm=reading.size_before_reduction_cm,
+            usable_size_cm=reading.usable_size_cm,
+            thickness=reading.thickness, thickness_unit=reading.thickness_unit,
+            unread_text=reading.unread,
         ),
         settings_used=settings,
     )
@@ -133,8 +155,10 @@ def analyse_photo(
         ))
         return result, (decoded if keep_picture else None)
 
-    work_scale = scale * decoded.factor                    # mm per pixel of the picture read
-    stone = find_stone(decoded.bgr)
+    fine, fine_scale = decoded.bgr, scale * decoded.factor     # for the stickers
+    decoded = _smaller(decoded, scale)
+    work_scale = scale * decoded.factor                    # mm per pixel of the smaller copy
+    stone = find_stone(decoded.bgr, mm_per_px=work_scale)
     if stone is None:
         result.reason = "stone not found"
         warnings.insert(0, "the stone could not be told apart from the table in this photo")
@@ -158,17 +182,23 @@ def analyse_photo(
             "part of it may be outside the picture"
         )
 
-    if work_scale > STICKER_MM_PER_PX:
+    if stone.filled_sides:
         warnings.append(
-            f"the photo is too coarse to find stickers reliably ({work_scale:.2f} mm per "
+            "dark veins reach the edge of the stone (" + ", ".join(stone.filled_sides)
+            + "): the outline was drawn straight across them, check it"
+        )
+
+    if fine_scale > STICKER_MM_PER_PX:
+        warnings.append(
+            f"the photo is too coarse to find stickers reliably ({fine_scale:.2f} mm per "
             f"pixel; {STICKER_MM_PER_PX:g} or finer is needed)"
         )
 
-    mask = cv2.resize(stone.mask, (w, h), interpolation=cv2.INTER_NEAREST)
-    found = find_blue_stickers(decoded.bgr, work_scale, mask)
+    found = find_blue_stickers(fine, fine_scale, stone.mask)
+    del fine
     stickers = [
         Sticker(
-            id=f"blue-{i + 1}", x=round(s.x_px * work_scale, 1), y=round(s.y_px * work_scale, 1),
+            id=f"blue-{i + 1}", x=round(s.x_px * fine_scale, 1), y=round(s.y_px * fine_scale, 1),
             colour=s.colour, confidence=s.confidence,
         )
         for i, s in enumerate(found)

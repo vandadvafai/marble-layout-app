@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from shapely.geometry import Point, Polygon, box
@@ -26,8 +28,9 @@ from placement_engine.slab_photo.rectangle import (
     Sticker, overlap_with, suggest_rectangle,
 )
 from placement_engine.slab_photo.settings import PhotoSettings
+from placement_engine.slab_photo.stickers import find_blue_stickers
 from tests.slab_photo_helpers import (
-    DARK_STONE, MM_PER_PX, broken_stone, draw_photo, encode, photo_bytes, rect_stone,
+    DARK_STONE, MM_PER_PX, STICKER_BLUE, broken_stone, draw_photo, encode, photo_bytes, rect_stone,
 )
 
 URL = "/api/v1/slab-photos/analyse"
@@ -216,12 +219,21 @@ def test_centred_between_two_damaged_corners():
     assert p.x == 200                                    # the middle
 
 
-def test_a_side_named_in_the_note_pushes_the_rectangle_away():
-    assert suggest_rectangle(STONE, [], 3000, 2000, note_sides=["left"]).x == 300
-    assert suggest_rectangle(STONE, [], 3000, 2000, note_sides=["right"]).x == 100
-    assert suggest_rectangle(STONE, [], 3000, 2000, note_sides=["top"]).y == 200
+def test_a_side_named_in_the_note_is_only_a_hint():
+    # Half of the way from the middle (200, 150), never fully to one side.
+    assert suggest_rectangle(STONE, [], 3000, 2000, note_sides=["left"]).x == 250
+    assert suggest_rectangle(STONE, [], 3000, 2000, note_sides=["right"]).x == 150
+    assert suggest_rectangle(STONE, [], 3000, 2000, note_sides=["top"]).y in (174, 176)
     # Damage on both sides: centred.
     assert suggest_rectangle(STONE, [], 3000, 2000, note_sides=["left", "right"]).x == 200
+    # Corner stickers decide: what the note says about that direction is
+    # left out.
+    marks = [Sticker("r", 3200, 130)]
+    plain = suggest_rectangle(STONE, marks, 3000, 2000)
+    noted = suggest_rectangle(STONE, marks, 3000, 2000, note_sides=["left"])
+    assert (noted.x, noted.y) == (plain.x, plain.y)
+    both = [Sticker("l", 200, 130), Sticker("r", 3200, 130)]
+    assert suggest_rectangle(STONE, both, 3000, 2000, note_sides=["left"]).x == 200
 
 
 def test_stone_smaller_than_the_stock_size():
@@ -296,9 +308,39 @@ def test_note_two_corners():
 
 
 def test_note_text_that_is_not_understood_comes_back():
-    r = read_note("رگه طلایی زیبا")
-    assert r.unread == "رگه طلایی زیبا"
+    r = read_note("سنگ طلایی زیبا")
+    assert r.unread == "طلایی زیبا"
     assert not r.sides and not r.problems and r.repairable is None
+
+
+def test_note_reduced_and_size_before_reduction_do_not_warn():
+    r = read_note("ابعاد کسرشده - ابعاد کم نشده 183*255")
+    assert r.size_reduced and not r.size_not_reduced and not r.unread
+    assert r.size_before_reduction_cm == (183, 255)
+    alone = read_note("ابعاد کم نشده ۱۸۳×۲۵۵")
+    assert alone.size_not_reduced and alone.size_before_reduction_cm == (183, 255)
+    assert read_note("ابعاد کسرنشده").size_not_reduced
+    result, _ = analyse_photo(photo_bytes(), 150, 120, mm_per_px=MM_PER_PX,
+                              note="ابعاد کسرشده، ابعاد کم نشده 183*255")
+    assert "designer must decide the size" not in result.warnings
+    assert result.note.size_before_reduction_cm == (183, 255)
+
+
+def test_note_words_from_the_factory():
+    r = read_note("شکستگی شدید و خرابی گوشه بالا راست")
+    assert (r.severity, r.problems, r.corners) == ("severe", ["broken", "damage"], ["top_right"])
+    r = read_note("سوراخ جزئی وسط، رگه، رزین")
+    assert (r.severity, r.problems, r.in_middle) == ("minor", ["hole", "vein"], True)
+    assert r.repairable is True and not r.unread
+    assert read_note("ابعاد مفید 180*250").usable_size_cm == (180, 250)
+
+
+def test_note_thickness():
+    r = read_note("اختلاف ضخامت 2 میل، ضخامت 1/8 سانت")
+    assert r.problems == ["uneven_thickness"]
+    assert (r.thickness, r.thickness_unit) == (1.8, "cm")
+    r = read_note("ضخامت ۱۸")                    # no unit written: none is guessed
+    assert (r.thickness, r.thickness_unit) == (18, None) and not r.unread
 
 
 def test_empty_note():
@@ -418,13 +460,13 @@ def test_note_is_read_and_used():
         data, 150, 120, mm_per_px=MM_PER_PX,
         note="شکستگی سمت چپ، غیر قابل ترمیم. از ابعاد کم نشده. رگه طلایی",
     )
-    assert noted.note.sides == ["left"] and noted.note.problems == ["broken"]
+    assert noted.note.sides == ["left"] and noted.note.problems == ["broken", "vein"]
     assert noted.note.repairable is False and noted.note.size_not_reduced
-    assert noted.usable_rectangle.x_mm > plain.usable_rectangle.x_mm + 100
+    assert noted.usable_rectangle.x_mm > plain.usable_rectangle.x_mm + 50
     assert "designer must decide the size" in noted.warnings
     # "Size not reduced" does not shrink the rectangle.
     assert (noted.usable_rectangle.size_x_mm, noted.usable_rectangle.size_y_mm) == (1500, 1200)
-    assert any("not understood" in w and "رگه طلایی" in w for w in noted.warnings)
+    assert any("not understood" in w and "طلایی" in w for w in noted.warnings)
     assert "designer must decide the size" not in plain.warnings
 
 
@@ -434,6 +476,59 @@ def test_stone_smaller_than_the_stock_size_in_a_photo():
     assert "stone is smaller than the stock size" in result.warnings
     assert result.usable_rectangle.size_x_mm == 2200          # never shrunk
     assert [h.kind for h in result.smaller_sizes_hint] == ["shorter_length"]
+
+
+def _with_dark_veins(img, stone):
+    """Dark veins that run out at the edge: across the top, at the right
+    side, and one that takes the bottom-left corner."""
+    layer = img.copy()
+    for a, b, width in (((1000, 150), (1150, 700), 90), ((2300, 900), (1700, 1000), 70),
+                        ((300, 1400), (620, 1650), 150)):
+        cv2.line(layer, a, b, (48, 42, 40), width)
+    mask = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillPoly(mask, [np.array(stone, np.int32)], 255)
+    img = img.copy()
+    img[mask > 0] = layer[mask > 0]
+    return img
+
+
+def test_dark_veins_at_the_edge_are_stone_and_a_broken_corner_is_not():
+    # The table under these is lighter than the veins, so the stone's edge
+    # can be seen across them.
+    whole = _with_dark_veins(draw_photo(stone=rect_stone()), rect_stone())
+    result, _ = analyse_photo(encode(whole), 185, 135, mm_per_px=MM_PER_PX)
+    assert _iou(result.stone_outline_mm, rect_stone()) > 0.98
+    assert result.status == "ready_for_designer"
+    broken = _with_dark_veins(draw_photo(stone=broken_stone()), broken_stone())
+    result, _ = analyse_photo(encode(broken), 185, 135, mm_per_px=MM_PER_PX)
+    assert _iou(result.stone_outline_mm, broken_stone()) > 0.98
+    assert result.status == "needs_inspection"           # the corner is really gone
+
+
+def test_a_notch_with_the_table_showing_through_is_kept():
+    stone = [(350, 200), (1000, 200), (1050, 330), (1250, 330), (1300, 200),
+             (2250, 200), (2250, 1600), (350, 1600)]
+    result, _ = analyse_photo(encode(draw_photo(stone=stone)), 185, 135, mm_per_px=MM_PER_PX)
+    assert not Polygon(result.stone_outline_mm).contains(Point(1150, 250))
+
+
+def test_stickers_at_the_scale_of_the_real_photos():
+    """9 to 26 mm across at 0.264583 mm per pixel, one cut by a pen line."""
+    k = 0.264583
+    img = np.full((2400, 3200, 3), 225, np.uint8)
+    spots = [(100, 100, 9), (400, 100, 13), (700, 100, 26), (400, 400, 12)]
+    for x, y, d in spots:
+        cv2.circle(img, (int(x / k), int(y / k)), int(d / 2 / k), STICKER_BLUE, -1, cv2.LINE_AA)
+    cv2.line(img, (1500, 1400), (1520, 1620), (225, 225, 225), 3)
+    cv2.circle(img, (int(100 / k), int(400 / k)), 8, STICKER_BLUE, -1)          # 4 mm: a speck
+    cv2.rectangle(img, (2300, 1500), (2900, 1530), STICKER_BLUE, -1)            # tape
+    found = find_blue_stickers(img, k)
+    assert len(found) == len(spots)
+    for x, y, d in spots:
+        assert any(abs(f.x_px * k - x) < 2 and abs(f.y_px * k - y) < 2 for f in found)
+    # The same picture at half the resolution gives the same stickers.
+    half = cv2.resize(img, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    assert len(find_blue_stickers(half, 2 * k)) == len(spots)
 
 
 def test_stone_that_reaches_the_edge_of_the_photo_is_a_warning():
@@ -584,6 +679,10 @@ def test_benchmark_runner(tmp_path):
     text = "\n".join(report.lines())
     assert "same file: 15 (made-up-a.png) = 16 (made-up-b.png)" in text
     assert "blue stickers: 1 of 2 listed found, 0 false." in text
+    # The missed one, (2000, 500), lies in the top-right corner of the stone.
+    assert [c for _, _, c in rows["15"].stickers_missed] == ["top_right"]
+    assert "slab 15: missed corner sticker at 2000, 500 mm (top right)" in text
+    assert "ready for designer: 15" in text
     assert "inspection: 17" in text
     assert "18 (photo not found)" in text
 

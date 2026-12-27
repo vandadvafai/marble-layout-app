@@ -103,6 +103,10 @@ data/
 !outputs/architectural_reports/.gitkeep
 !outputs/architectural_selection/.gitkeep
 
+# Real cut plans used by local tests (customer data; the repo is public).
+tests/fixtures/*.json
+tests/fixtures/**/*.json
+
 # Duplicate / debug check artifacts
 *_check.json
 *_check.png

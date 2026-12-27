@@ -25,7 +25,8 @@ Checks:
   neighbours are at least one blade apart;
 * no piece lies over a defect that must be avoided (blue, or marked
   "avoid"); a piece over a repairable defect (resin) is a warning; a
-  piece over a defect marked "ask" must be marked as needing approval.
+  piece over a defect marked "ask", or a vein-locked piece the designer
+  placed over a blue sticker, must be marked as needing approval.
   Defects are boxes, polygons or points;
 * every side of a sawn piece that is not on the slab edge has a cut
   along it, and no cut goes through a piece;
@@ -787,7 +788,7 @@ def _check_slab(
             )
 
         # -- defects ----------------------------------------------------------
-        asked = False
+        asked = locked_over = False
         for d in spec.defects:
             if not d.size_known:
                 hit = shape.covers_point(d.x, d.y)
@@ -803,7 +804,19 @@ def _check_slab(
                 "" if d.size_known else
                 " The size of the damage is not known - please measure it."
             )
-            if d.action == "avoid":
+            # The designer's own placement over a blue sticker. A polygon is
+            # stone that has broken off, so that stays an error.
+            if (d.action == "avoid" and want is not None and want.vein_locked
+                    and d.type.strip().lower() == "blue" and not d.polygon):
+                locked_over = True
+                report.warn(
+                    "avoid_defects",
+                    f"Vein-locked piece {k} on slab {sid!r} was placed by the "
+                    f"designer over defect {d.defect_id!r} ({what}): it stays "
+                    f"there and needs approval.{unknown}",
+                    sid, [k],
+                )
+            elif d.action == "avoid":
                 report.error(
                     "avoid_defects",
                     f"Piece {k} on slab {sid!r} lies over defect "
@@ -828,7 +841,7 @@ def _check_slab(
                     sid, [k],
                 )
 
-        needs = beyond_free or asked
+        needs = beyond_free or asked or locked_over
         if needs:
             approval_n += 1
         if pp.needs_approval != needs:
@@ -836,7 +849,8 @@ def _check_slab(
                 "needs_approval",
                 f"Piece {k} on slab {sid!r} "
                 + (("reaches past the free allowance" if beyond_free else
-                    "lies over a defect marked 'ask'")
+                    "lies over a defect marked 'ask'" if asked else
+                    "is locked over a blue sticker")
                    + " and must be marked as needing approval."
                    if needs else "is marked as needing approval but does not need it."),
                 sid, [k],

@@ -29,11 +29,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from shapely.geometry import Polygon
+
 from placement_engine.slab_photo.analyse import analyse_photo
 from placement_engine.slab_photo.duplicates import PHOTO_SUFFIXES, find_duplicates
 from placement_engine.slab_photo.models import PhotoAnalysis
 from placement_engine.slab_photo.overlay import draw_overlay
-from placement_engine.slab_photo.rectangle import overlap_with
+from placement_engine.slab_photo.rectangle import Sticker, classify_stickers, overlap_with
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -63,6 +65,9 @@ class SlabResult:
     stickers_listed: Optional[int] = None
     stickers_found: Optional[int] = None         # listed ones that were found
     stickers_false: Optional[int] = None         # found, not listed
+    # Listed ones that were missed: x, y in mm and the stone corner they
+    # belong to (None = not a corner sticker).
+    stickers_missed: list[tuple[float, float, Optional[str]]] = field(default_factory=list)
     overlay: Optional[str] = None
 
 
@@ -92,7 +97,15 @@ class BenchmarkReport:
             found = sum(s.stickers_found for s in counted)
             false = sum(s.stickers_false for s in counted)
             out.append(f"blue stickers: {found} of {listed} listed found, {false} false.")
+            for s in counted:
+                for x, y, corner in s.stickers_missed:
+                    out.append(
+                        f"slab {s.number}: missed " + ("corner sticker" if corner else "sticker")
+                        + f" at {x:.0f}, {y:.0f} mm"
+                        + (f" ({corner.replace('_', ' ')})" if corner else "")
+                    )
         for status, words in (
+            ("ready_for_designer", "ready for designer"),
             ("needs_customer_approval", "customer approval"),
             ("needs_inspection", "inspection"),
         ):
@@ -280,6 +293,14 @@ def run_benchmark(
                 if best is not None:
                     used.add(best)
                     hits += 1
+                else:
+                    corner = None
+                    if result.stone_outline_mm:
+                        stone = Polygon(result.stone_outline_mm).buffer(0)
+                        corner = classify_stickers(
+                            stone, [Sticker("listed", lx, ly)], result.settings_used,
+                        )[0].corner
+                    row.stickers_missed.append((lx, ly, corner))
             row.stickers_listed = len(listed)
             row.stickers_found = hits
             row.stickers_false = len(found) - len(used)

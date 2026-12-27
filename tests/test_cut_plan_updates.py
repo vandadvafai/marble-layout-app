@@ -457,16 +457,46 @@ def test_vein_locked_pieces_stay_put_and_the_rest_fills_the_space():
 
 
 def test_a_locked_piece_that_breaks_a_hard_rule_is_reported_never_moved():
-    blue = DefectSpec("blue-1", "blue", "avoid", 1000.0, 700.0, 100.0, 100.0)
-    s = slab("FLOOR-1", defects=(blue,))
+    hole = DefectSpec("hole-1", "hole", "avoid", 1000.0, 700.0, 100.0, 100.0)
+    s = slab("FLOOR-1", defects=(hole,))
     pcs = [_locked("V1", 1200, 800, 900.0, 600.0), _locked("V2", 500, 500, 0.0, 0.0),
            _locked("V3", 500, 500, 400.0, 0.0)]
     (option, *_) = suggest_cut_plans([s], pcs, RULES, pattern="vein_matched")
     assert option.check.passed
     reasons = {u.code: u.reason for u in option.unplaced}
-    assert "blue-1" in reasons["V1"] and "never moved" in reasons["V1"]
+    assert "hole-1" in reasons["V1"] and "never moved" in reasons["V1"]
     assert "overlaps locked piece V2#1" in reasons["V3"]
     assert list(_placed(option)) == ["V2#1"]
+
+
+def test_a_locked_piece_over_a_blue_sticker_stays_and_needs_approval():
+    for known in (True, False):          # a sticker with a size, and only a point
+        size = 100.0 if known else 0.0
+        blue = DefectSpec("blue-1", "blue", "avoid", 1000.0, 700.0, size, size, size_known=known)
+        s = slab("FLOOR-1", defects=(blue,))
+        pcs = [_locked("V1", 1200, 800, 900.0, 600.0)] + [
+            piece("R", 800, 500, i) for i in range(1, 5)]
+        options = suggest_cut_plans([s], pcs, RULES, pattern="vein_matched")
+        _all_pass(options)
+        for option in options:
+            v1 = _placed(option)["V1#1"][1]
+            assert (v1.x_mm, v1.y_mm) == (900.0, 600.0)
+            assert v1.needs_approval and "needs_approval" in v1.flags
+            assert any("blue-1" in w and "needs approval" in w for w in v1.warnings)
+            assert option.needs_approval and option.approved is False
+            # The other pieces are still kept off the sticker, and need nothing.
+            assert option.figures.pieces_needing_approval == 1
+            assert any(w.rule == "avoid_defects" and "V1#1" in w.message
+                       for w in option.check.warnings)
+        # The checker insists on the mark.
+        bare = options[0].model_copy(deep=True)
+        for sp in bare.slabs:
+            for pp in sp.pieces:
+                pp.needs_approval = False
+        assert "needs_approval" in _errors(checker.check_plan([s], pcs, RULES, bare))
+        # The same piece, not locked, never goes over the sticker.
+        (free, *_) = suggest_cut_plans([s], [piece("V1", 1200, 800)], RULES)
+        assert free.check.passed and not free.needs_approval
 
 
 def test_checker_refuses_a_moved_locked_piece_and_units_refuse_a_locked_piece_without_a_position():

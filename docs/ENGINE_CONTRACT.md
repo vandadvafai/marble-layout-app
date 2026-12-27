@@ -97,7 +97,7 @@ The conversion happens in exactly one file, `placement_engine/cutting/units.py`.
 
 | `type` | Meaning | What the engine does |
 |---|---|---|
-| `blue` | Broken, cannot be fixed. | **No piece is ever placed over it.** (`action: show` or `ask` is ignored, with a warning.) |
+| `blue` | Broken, cannot be fixed. | **The engine never places a piece over it.** (`action: show` or `ask` is ignored, with a warning.) The one exception is a vein-locked piece the designer put there: see below. |
 | `resin` | Black or white sticker: can be repaired. | A piece may lie over it; the slab and the check report carry a **warning**. Send `action: avoid` to keep pieces off it. |
 | anything else | — | Follows `action`: `avoid` (the default), `show` or `ask`. |
 
@@ -148,9 +148,12 @@ Damaged areas come from the defects and from the stone outline, nothing else.
   and its manufacturability are **not checked**, and the answer says so.
 - A piece the engine places itself is nested by its rectangle even when it has
   an outline. Only vein-locked pieces are placed outline-into-outline.
-- A vein-locked piece that breaks a hard rule (off the stone, over a blue
-  defect, overlapping another locked piece) is **reported as not placed with the
-  reason. It is never moved.**
+- A vein-locked piece that breaks a hard rule (off the stone, over a broken
+  corner sent as a `polygon`, overlapping another locked piece) is **reported as
+  not placed with the reason. It is never moved.**
+- A vein-locked piece the designer placed **over a blue sticker stays there**. It
+  is marked `needs_approval`, and its `warnings` give the reason. Pieces that are
+  not locked never go over blue.
 - One exception, because designers draw pieces touching: **locked pieces drawn
   closer than the blade are moved apart by the blade width** where there is
   room. The piece says how far (`moved_mm`, with a warning); the checker allows
@@ -326,7 +329,7 @@ pieces so cuts, offcuts and figures are worked out again).
 | `outside_usable` | **warning** with the distance; error past `max_outside_usable_mm` |
 | `needs_approval` | a piece past the free allowance or over an `ask` defect is not marked, a piece is marked without reason, or the option's own mark is wrong |
 | `no_overlap`, `blade_gap` | outlines overlap, or are closer than the blade |
-| `avoid_defects` | a piece lies over a blue / avoid defect (warning for resin and for `ask`); boxes, polygons and points |
+| `avoid_defects` | a piece lies over a blue / avoid defect (warning for resin, for `ask` and for a vein-locked piece over a blue sticker); boxes, polygons and points |
 | `cuts_cover_pieces`, `cuts_clear_of_pieces` | a sawn side has no cut, or a cut goes through a piece |
 | `run_out_clear` | the collision rule — **warning by default**, counted per slab |
 | `edge_to_edge_claims`, `offcuts`, `figures` | a claim does not match the geometry (including `through_part`) |

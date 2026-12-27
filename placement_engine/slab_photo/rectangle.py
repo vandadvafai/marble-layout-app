@@ -10,9 +10,10 @@ The rectangle is exactly the stock size, not rotated. Order of priority:
 3. fewest inner corner stickers;
 4. fewest other stickers (only when the policy is "avoid");
 5. centred on the stone, moved only as far as the points above need -
-   so between two damaged corners it sits in the middle. A side named in
-   the note (and not its opposite) pushes the rectangle fully away from
-   that side.
+   so between two damaged corners it sits in the middle. The stickers
+   decide. The note is only a hint: a side it names (and not its
+   opposite) moves the rectangle part of the way from the middle, and
+   only when no corner sticker says anything about that direction.
 
 Stickers (blue):
 
@@ -227,6 +228,25 @@ class _Grid:
         return d - b - c + a
 
 
+# How far the note's hint moves the rectangle: 0 = stays in the middle,
+# 1 = as far from the named side as it can go.
+NOTE_HINT_SHARE = 0.5
+
+
+def _hinted_sides(sides: set[str], stickers: Sequence[Sticker]) -> set[str]:
+    """The sides of the note that may still move the rectangle: those of a
+    direction without any corner sticker, and not named on both sides."""
+    marked: set[str] = set()
+    for s in stickers:
+        if s.corner and s.kind in (EDGE_CORNER, INNER_CORNER):
+            marked.update(s.corner.split("_"))
+    out: set[str] = set()
+    for pair in ({"left", "right"}, {"top", "bottom"}):
+        if not marked & pair and len(sides & pair) == 1:
+            out |= sides & pair
+    return out
+
+
 def _search(grid: _Grid, size_x: float, size_y: float, settings: PhotoSettings,
             avoid_other: bool, sides: set[str], strict: bool = False):
     """Best top-left position for a ``size_x`` x ``size_y`` rectangle and
@@ -265,14 +285,11 @@ def _search(grid: _Grid, size_x: float, size_y: float, settings: PhotoSettings,
         cost.append(float(low))
         best &= key <= low + 1e-9
     ys, xs = np.nonzero(best)
-    # 5. Centred, unless the note names one side: then fully away from it.
+    # 5. Centred; a side hinted at by the note moves it part of the way.
     def target(values, low_side, high_side):
         lo, hi = values.min(), values.max()
-        if low_side in sides and high_side not in sides:
-            return hi
-        if high_side in sides and low_side not in sides:
-            return lo
-        return (lo + hi) / 2.0
+        shift = (low_side in sides) - (high_side in sides)
+        return (lo + hi) / 2.0 + shift * NOTE_HINT_SHARE * (hi - lo) / 2.0
     tx, ty = target(xs, "left", "right"), target(ys, "top", "bottom")
     pick = int(np.argmin((xs - tx) ** 2 + (ys - ty) ** 2))
     x, y = grid.ox + xs[pick] * g, grid.oy + ys[pick] * g
@@ -334,7 +351,7 @@ def suggest_rectangle(
 
     stickers = classify_stickers(stone, list(stickers), settings)
     areas = damaged_corner_areas(stone, stickers)
-    sides = set(note_sides)
+    sides = _hinted_sides(set(note_sides), stickers)
 
     grid = _Grid(stone, areas, stickers, size_x, size_y, settings)
     x, y, cost = _search(grid, size_x, size_y, settings, policy == "avoid", sides)
