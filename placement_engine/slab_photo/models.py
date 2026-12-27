@@ -61,6 +61,9 @@ class NoteOut(_Out):
     # Thickness as written, and its unit if one was written (cm / mm).
     thickness: Optional[float] = None
     thickness_unit: Optional[Literal["cm", "mm"]] = None
+    # Uneven thickness: the number written for each place, e.g.
+    # {"top_left": 17, "bottom": 20}.
+    thickness_at: dict[str, float] = Field(default_factory=dict)
     unread_text: str = ""
 
 

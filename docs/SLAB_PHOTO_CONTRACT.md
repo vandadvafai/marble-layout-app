@@ -134,12 +134,13 @@ Read from the Farsi text, returned under `note`:
 | `corners` | e.g. `top_right` |
 | `in_middle` | `true` when the note says "middle" |
 | `problems` | `broken`, `crack`, `chipped`, `damage`, `hole`, `vein`, `uneven_thickness` |
-| `severity` | `severe`, `minor`, or `null` |
+| `severity` | `severe`, `minor` (the worst one named), or `null` |
 | `repairable` | `true`, `false`, or `null` when the note does not say |
-| `size_not_reduced` | `true` when the note says the damage was not taken off the size, and does not also say that it was |
+| `size_not_reduced` | `true` when the note says the damage was not taken off the size. Also when it says so for one damage and "reduced" for another |
 | `size_reduced` | `true` when the note says the size was reduced |
 | `size_before_reduction_cm`, `usable_size_cm` | sizes written in the note, as `[a, b]`, or `null` |
 | `thickness`, `thickness_unit` | the number written after "thickness", and `cm` / `mm` if a unit was written |
+| `thickness_at` | uneven thickness: the number for each place, e.g. `{"top_left": 17}`. These places are not damage |
 | `unread_text` | words that were not understood; also returned as a warning |
 
 The stickers decide where the rectangle goes; the note is only a hint. A side or
@@ -246,7 +247,7 @@ note              = ترک گوشه بالا چپ، غیر قابل ترمیم
 ```json
 {
   "contract_version": "1",
-  "engine_version": "0.1.42",
+  "engine_version": "0.1.43",
   "units": "mm, origin top-left of the photo, x right, y down",
   "approved": false,
   "sha256": "18447d4d3dc1f47e05f326b1b77062f0cbeebc5c24709f0ad23d8ff0991b084b",
@@ -286,7 +287,7 @@ note              = ترک گوشه بالا چپ، غیر قابل ترمیم
     "severity": null, "in_middle": false, "repairable": false,
     "size_not_reduced": false, "size_reduced": false,
     "size_before_reduction_cm": null, "usable_size_cm": null,
-    "thickness": null, "thickness_unit": null, "unread_text": ""
+    "thickness": null, "thickness_unit": null, "thickness_at": {}, "unread_text": ""
   },
   "usable_rectangle": {
     "x_mm": 482.1, "y_mm": 360.9, "size_x_mm": 1400.0, "size_y_mm": 1100.0,

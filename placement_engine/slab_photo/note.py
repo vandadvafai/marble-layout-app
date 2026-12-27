@@ -15,7 +15,7 @@ from typing import Optional
 
 TOP, BOTTOM, LEFT, RIGHT = "top", "bottom", "left", "right"
 
-_VERTICAL = {"بالا": TOP, "بالایی": TOP, "فوقانی": TOP,
+_VERTICAL = {"بالا": TOP, "بالای": TOP, "بالایی": TOP, "فوقانی": TOP,
              "پایین": BOTTOM, "پایینی": BOTTOM, "پائین": BOTTOM, "تحتانی": BOTTOM}
 _HORIZONTAL = {"چپ": LEFT, "راست": RIGHT}
 _CORNER = {"گوشه", "کنج", "گوشه‌ی", "گوشهی"}
@@ -23,7 +23,7 @@ _CORNER = {"گوشه", "کنج", "گوشه‌ی", "گوشهی"}
 # Words that carry no information of their own.
 _FILLER = {
     "از", "در", "به", "و", "با", "که", "را", "یک", "این", "آن", "هم", "نیز",
-    "است", "هست", "می", "باشد", "شده", "شد", "دارد", "دارای", "داره",
+    "است", "هست", "می", "باشد", "میباشد", "شده", "شد", "دارد", "دارای", "دارا", "داره",
     "سمت", "طرف", "قسمت", "ناحیه", "ضلع", "لبه", "کنار", "محل", "بخش",
     "اسلب", "سنگ", "تخته", "اندازه", "حدود", "حدودا", "تقریبا",
     "ی", "ای", "های", "ها", "دو", "هر",
@@ -49,7 +49,7 @@ _NOT_REPAIRABLE = (
 )
 _REPAIRABLE = (
     "قابل ترمیم است", "قابل ترمیم", "ترمیم پذیر", "قابل تعمیر", "ترمیم می شود",
-    "ترمیم میشود", "با رزین", "رزین",
+    "ترمیم میشود", "با رزین", "رزین", "رزین پرشدگی",
 )
 _SIZE_NOT_REDUCED = (
     "از ابعاد کم نشده", "از ابعاد کسر نشده", "ابعاد کم نشده", "ابعاد کسر نشده",
@@ -74,6 +74,7 @@ _SEVERE = ("شدید", "شدیدا")
 _MINOR = ("جزئی", "جزیی")
 _MIDDLE = ("وسط", "در وسط")
 
+_SIZED = "sizedphrase"
 _NUM = r"([0-9]+(?:[./][0-9]+)?)"
 _TIMES = r"\s*(?:[*×xX]|در)\s*"
 _UNIT = r"(?:\s*(سانتیمتر|سانتی متر|سانتی|سانت|cm|میلیمتر|میلی متر|میلی|میل|mm)(?!\S))?"
@@ -96,6 +97,8 @@ class NoteReading:
     usable_size_cm: Optional[tuple[float, float]] = None
     thickness: Optional[float] = None                     # as written
     thickness_unit: Optional[str] = None                  # cm / mm, if written
+    # Uneven thickness: what was measured where ("top_left", "bottom", ...).
+    thickness_at: dict[str, float] = field(default_factory=dict)
     unread: str = ""
 
     @property
@@ -109,6 +112,8 @@ class NoteReading:
 
 def normalise(text: str) -> str:
     text = _MARKS.sub("", text.translate(_CHAR_MAP))
+    # A number written against a word ("چپ17") is a word of its own.
+    text = re.sub(r"(?<=[آ-ی])(?=[0-9])|(?<=[0-9])(?=[آ-ی])", " ", text)
     # Punctuation stands on its own, so "شکسته،" is still the word "شکسته".
     text = _SPLIT.sub(lambda m: f" {m.group(0)} ", text)
     return re.sub(r"[ \t]+", " ", text).strip()
@@ -141,15 +146,55 @@ def _unit(text: Optional[str]) -> Optional[str]:
     return "mm" if text.startswith(("میل", "mm")) else "cm"
 
 
-def _take_size(text: str, phrases):
-    """The size written right after one of the phrases, in cm. Only the
-    size is removed from the text; the phrase is read afterwards."""
-    match = re.search(r"(?<!\S)(" + _phrase(phrases) + r")" + _SIZE + r"(?!\S)", text)
+def _take_size(text: str, phrases, mark: str = ""):
+    """The size written right after one of the phrases, in cm. The
+    phrase and the size are replaced by ``mark``; other words are kept."""
+    # A word or two may stand in between ("ابعاد کم نشده ترک 183*255").
+    match = re.search(
+        r"(?<!\S)(" + _phrase(phrases) + r"(?:\s+[آ-ی]+){0,2})" + _SIZE + r"(?!\S)", text)
     if not match:
         return text, None
     k = 0.1 if _unit(match.group(4)) == "mm" else 1.0
     size = (_number(match.group(2)) * k, _number(match.group(3)) * k)
-    return f"{text[:match.start()]} {match.group(1)} {text[match.end():]}", size
+    words = re.sub(r"^" + _phrase(phrases), " ", match.group(1))
+    return f"{text[:match.start()]} {mark} {words} {text[match.end():]}", size
+
+
+def _corners_of(first: str, second: str) -> str:
+    v, h = (first, second) if first in (TOP, BOTTOM) else (second, first)
+    return f"{v}_{h}"
+
+
+def _take_thickness_list(text: str) -> tuple[str, bool, dict[str, float]]:
+    """"Difference in thickness at the four corners: top right 18, top left
+    17 ...". The places in such a list are where it was measured, not
+    where the stone is damaged, so the whole list is taken out."""
+    match = re.search(r"(?<!\S)" + _phrase(_UNEVEN) + r"(?!\S)", text)
+    if not match:
+        return text, False, {}
+    ways = {**_VERTICAL, **_HORIZONTAL}
+    measured: dict[str, float] = {}
+    rest = text[match.end():]
+    number = re.match(_LINK + _NUM + _UNIT + r"(?!\S)", rest)
+    if number:                                  # the size of the difference
+        rest = rest[number.end():]
+    place = "|".join(map(re.escape, sorted(
+        [*ways, "سمت", "طرف", "گوشه", "اسلب", "در", "و", "چهار", "های"], key=len, reverse=True)))
+    item = re.compile(
+        r"[\s،,؛;./:\-]*((?:(?:" + place + r")(?!\S)[\s،,؛;./:\-]*)+)" + _NUM + _UNIT + r"(?!\S)")
+    while True:
+        found = item.match(rest)
+        if not found:
+            break
+        sides = [ways[w] for w in found.group(1).split() if w in ways]
+        if len(sides) == 2 and (sides[0] in (TOP, BOTTOM)) != (sides[1] in (TOP, BOTTOM)):
+            measured[_corners_of(*sides)] = _number(found.group(2))
+        elif len(sides) == 1:
+            measured[sides[0]] = _number(found.group(2))
+        else:
+            break                               # not a list of places after all
+        rest = rest[found.end():]
+    return f"{text[:match.start()]} {rest}", True, measured
 
 
 def read_note(note: Optional[str]) -> NoteReading:
@@ -158,12 +203,10 @@ def read_note(note: Optional[str]) -> NoteReading:
         return reading
     text = normalise(note)
 
-    text, reading.size_before_reduction_cm = _take_size(text, _SIZE_NOT_REDUCED)
+    text, reading.size_before_reduction_cm = _take_size(text, _SIZE_NOT_REDUCED, _SIZED)
     text, reading.usable_size_cm = _take_size(text, _USABLE_SIZE)
-    text, _ = _take(text, _USABLE_SIZE)
     # "Difference in thickness" first: its number is not the thickness.
-    text, uneven = re.subn(
-        r"(?<!\S)" + _phrase(_UNEVEN) + f"(?:{_LINK}{_NUM}{_UNIT})?" + r"(?!\S)", " ", text)
+    text, uneven, reading.thickness_at = _take_thickness_list(text)
     match = re.search(r"(?<!\S)ضخامت" + _LINK + _NUM + _UNIT + r"(?!\S)", text)
     if match:
         reading.thickness = _number(match.group(1))
@@ -176,12 +219,17 @@ def read_note(note: Optional[str]) -> NoteReading:
         reading.repairable = False
     elif repairable:
         reading.repairable = True
-    text, reading.size_not_reduced = _take(text, _SIZE_NOT_REDUCED)
+    if reading.size_before_reduction_cm:
+        # The words that came with a size: taken apart from any others.
+        text, _ = _take(text, [_SIZED])
+    text, bare = _take(text, _SIZE_NOT_REDUCED)
     text, reading.size_reduced = _take(text, _SIZE_REDUCED)
-    if reading.size_reduced:
-        # Both are named: "not reduced" then gives the size from before the
-        # reduction, and the stock size is already the reduced one.
-        reading.size_not_reduced = False
+    # "Reduced" and "not reduced 183*255": the second is the size from before
+    # the reduction, and the stock size is already the reduced one. "Not
+    # reduced" without a size is about a damage that was NOT taken off,
+    # whatever is said about another one.
+    reading.size_not_reduced = bare or (
+        reading.size_before_reduction_cm is not None and not reading.size_reduced)
     for name, phrases in (
         ("broken", _BROKEN), ("crack", _CRACK), ("chipped", _CHIPPED),
         ("damage", _DAMAGE), ("hole", _HOLE), ("vein", _VEIN),
@@ -193,7 +241,7 @@ def read_note(note: Optional[str]) -> NoteReading:
         reading.problems.append("uneven_thickness")
     text, severe = _take(text, _SEVERE)
     text, minor = _take(text, [normalise(p) for p in _MINOR])
-    if severe != minor:
+    if severe or minor:                         # the worst one named
         reading.severity = "severe" if severe else "minor"
     text, reading.in_middle = _take(text, _MIDDLE)
 
@@ -203,6 +251,9 @@ def read_note(note: Optional[str]) -> NoteReading:
         if not words:
             continue
         has_corner = any(w in _CORNER for w in words)
+        # "The corners": both corners of a side, or all four.
+        plural = any(a in _CORNER and b in ("ها", "های") for a, b in zip(words, words[1:])) \
+            or "گوشهها" in words or "گوشههای" in words
         # Directions in the order they are written, with what stood
         # between two of them ("و" = and).
         found: list[tuple[str, str, bool]] = []     # (axis, side, joined by "and")
@@ -222,18 +273,34 @@ def read_note(note: Optional[str]) -> NoteReading:
                 continue
             else:
                 unread.append(w)
+        def add_corner(corner: str) -> None:
+            if corner not in reading.corners:
+                reading.corners.append(corner)
+
         i = 0
+        last: Optional[tuple[str, str]] = None      # the corner just read
+        if plural and (not found or found[0][0] == "v"):
+            for v in ([found[0][1]] if found else [TOP, BOTTOM]):
+                add_corner(f"{v}_{LEFT}")
+                add_corner(f"{v}_{RIGHT}")
+            i = 1
         while i < len(found):
-            axis, side, _ = found[i]
+            axis, side, with_and = found[i]
             nxt = found[i + 1] if i + 1 < len(found) else None
             # "top right" (or "corner ... top and right"): one corner.
             if nxt and nxt[0] != axis and (has_corner or not nxt[2]):
                 v, h = (side, nxt[1]) if axis == "v" else (nxt[1], side)
-                corner = f"{v}_{h}"
-                if corner not in reading.corners:
-                    reading.corners.append(corner)
+                add_corner(f"{v}_{h}")
+                last = (v, h)
                 i += 2
                 continue
+            # "left top and bottom": the second one is a corner as well.
+            if last and with_and and axis == "v":
+                add_corner(f"{side}_{last[1]}")
+                last = None
+                i += 1
+                continue
+            last = None
             if side not in reading.sides:
                 reading.sides.append(side)
             i += 1

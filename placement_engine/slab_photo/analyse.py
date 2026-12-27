@@ -124,6 +124,7 @@ def analyse_photo(
             size_before_reduction_cm=reading.size_before_reduction_cm,
             usable_size_cm=reading.usable_size_cm,
             thickness=reading.thickness, thickness_unit=reading.thickness_unit,
+            thickness_at=reading.thickness_at,
             unread_text=reading.unread,
         ),
         settings_used=settings,

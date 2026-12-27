@@ -343,6 +343,31 @@ def test_note_thickness():
     assert (r.thickness, r.thickness_unit) == (18, None) and not r.unread
 
 
+def test_places_in_a_thickness_list_are_not_damage():
+    r = read_note("سمت چپ پایین ترک/اختلاف ضخامت در چهار گوشه اسلب.بالای اسلب 14،"
+                  "پایین سمت راست 13 ،پایین سمت چپ12")
+    assert r.corners == ["bottom_left"] and r.sides == [] and not r.unread
+    assert r.thickness_at == {"top": 14, "bottom_right": 13, "bottom_left": 12}
+    assert r.thickness is None and r.problems == ["crack", "uneven_thickness"]
+
+
+def test_note_corners_in_the_plural():
+    assert read_note("گوشه های پایین ترک").corners == ["bottom_left", "bottom_right"]
+    assert len(read_note("گوشه های اسلب ترک دارد").corners) == 4
+    r = read_note("گوشه های پایین اسلب و سمت چپ بالا ترک")
+    assert r.corners == ["bottom_left", "bottom_right", "top_left"] and not r.sides
+    r = read_note("سمت چپ بالا و پایین ترک و سمت راست پایین خرابی")
+    assert r.corners == ["top_left", "bottom_left", "bottom_right"] and not r.sides
+
+
+def test_not_reduced_without_a_size_is_about_another_damage():
+    # The left crack was not taken off, the right one was: still a decision.
+    r = read_note("سمت چپ ترک جزئی،ابعاد کسرنشده،سمت راست پایین ترک شدید،ابعاد کسرشده")
+    assert r.size_not_reduced and r.size_reduced and r.severity == "severe"
+    r = read_note("ابعاد کسرشده/ابعاد کم نشده ترک  150*210")
+    assert r.size_before_reduction_cm == (150, 210) and not r.size_not_reduced and not r.unread
+
+
 def test_empty_note():
     for empty in (None, "", "   "):
         r = read_note(empty)
