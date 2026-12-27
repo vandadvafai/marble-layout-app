@@ -1,18 +1,19 @@
-"""Straighten the stone's edge where a dark vein was mistaken for table.
+"""Put the stone's outline on its sawn edges.
 
-A slab is sawn: it has four straight sides. A dark vein that runs out at
-the edge looks like the dark table, so the outline found from colour has a
-notch there. A corner that has really broken off also leaves a gap. The
-two are told apart like this:
+A slab is sawn: it has four straight sides. The outline found from colour
+goes wrong in two ways: a dark vein that runs out at the edge looks like
+the dark table (a notch), and a light rail under the stone looks like stone
+(a strip too much). A corner that has really broken off must stay a gap.
 
-1. one straight line is fitted to each side. Notches only ever cut INTO
-   the stone, so the line follows the parts that agree with each other and
-   ignores the rest;
-2. every gap between the lines and the outline is looked at where it meets
-   the line. If the stone's edge can still be seen right on the line, all
-   along the gap, the gap is a vein and is filled. If not, the table (rails,
-   rollers, floor) shows through: that part of the stone is gone and the
-   gap stays.
+1. one straight line is fitted to each side of the outline;
+2. the line is moved to where the photo shows one sharp edge all along it.
+   Only the sawn edge does that: rails are interrupted by rollers, veins
+   are not straight. What lies outside the four lines is not stone;
+3. a gap inside the lines is a vein when the sawn edge can be seen along it
+   and it is not smooth like the table. It is filled. Any other gap stays;
+4. where the sawn edge cannot be seen on the line, smooth table between the
+   line and the first edge further in is taken off: a broken corner with
+   the table behind it.
 
 When in doubt the gap stays: that leads to an inspection, never to a
 rectangle over missing stone.
@@ -36,18 +37,34 @@ MAX_LEAN = 0.30
 MIN_SUPPORT = 0.20
 # Gaps shallower than this do not matter (the touch tolerance is 10 mm).
 SHALLOW_MM = 6.0
+# Gaps narrower than this are filled without a look at what is in them.
+SMALL_MM = 15.0
 # Filled gaps wider and deeper than this are reported.
-REPORT_MM = 15.0
-# Where the stone's edge is looked for: this far on both sides of the line.
-SEARCH_MM = 18.0
-# A sharp change of colour must lie this close to the line, and the strips
-# on both sides of it (from, to) must differ as well.
-ON_LINE_MM = 6.0
-STRIP_MM = (5.0, 15.0)
-# How strong the change must be (Lab), and along how much of the gap.
+REPORT_MM = 100.0
+# The sawn edge is looked for this far outside and inside the first line:
+# a light rail under the stone can pass for stone, so the true edge may lie
+# further in.
+LOOK_OUT_MM, LOOK_IN_MM = 20.0, 60.0
+# The two ends of a side are moved by nearly the same distance.
+MAX_TURN_MM = 45.0
+# Lines this close together are one and the same edge.
+SAME_LINE_MM = 5.0
+# A sharp change of colour (Lab) is an edge ...
 EDGE_CONTRAST = 12.0
-EDGE_SHARE = 0.75
-
+# ... and a line with an edge along this share of it is the sawn edge.
+LINE_SHARE = 0.70
+# How far from the line an edge still counts as lying on it.
+ON_LINE_MM = 3.0
+# A gap is stone when at least this share of it has texture. Grey values
+# change by 2 or 3 over GRAIN_MM on the table, by about 20 on dark stone.
+ROUGH, ROUGH_SHARE, ROUGH_MM, GRAIN_MM = 8.0, 0.60, 14.0, 2.0
+# A stretch this long without the sawn edge on it is looked at as a break.
+BREAK_MM = 30.0
+# ... and two of them this close together are one.
+BRIDGE_MM = 200.0
+# How far in a break is looked for behind it, and how much room the border
+# of what shows through the break gets.
+BEHIND_MM, HALO_MM = 400.0, 9.0
 
 @dataclass
 class Straightened:
@@ -122,37 +139,68 @@ def _cross(row, col) -> tuple[float, float]:
     return x, a * x + b
 
 
-def _edge_visible(lab: np.ndarray, mouth: np.ndarray, inward: np.ndarray,
-                  mm_per_px: float) -> float:
-    """Share of the ``mouth`` (points on the line, x y) where the stone's
-    edge can be seen: a sharp change of colour right on the line, with
-    something else on each side of it."""
+def _across(lab: np.ndarray, line: np.ndarray, inward: np.ndarray, steps: np.ndarray):
+    """Is there a sharp change of colour, for each point of the line and
+    each step across it? ``(points, steps)``, 0 or 1."""
     h, w = lab.shape[:2]
-    reach = max(6, int(round(SEARCH_MM / mm_per_px)))
-    steps = np.arange(-reach, reach + 1)
-    pts = mouth[:, None, :] + steps[None, :, None] * inward[None, None, :]
+    pts = line[:, None, :] + steps[None, :, None] * inward[None, None, :]
     x = np.clip(pts[..., 0].round().astype(int), 0, w - 1)
     y = np.clip(pts[..., 1].round().astype(int), 0, h - 1)
     colours = lab[y, x]
-    # Change between points three pixels apart.
-    change = np.linalg.norm(colours[:, 3:] - colours[:, :-3], axis=2)
-    on_line = np.abs(steps[:-3] + 1.5) <= max(1.5, ON_LINE_MM / mm_per_px)
-    sharp = change[:, on_line].max(axis=1) >= EDGE_CONTRAST
-    far = steps * mm_per_px
-    inside = (far >= STRIP_MM[0]) & (far <= STRIP_MM[1])
-    outside = (far <= -STRIP_MM[0]) & (far >= -STRIP_MM[1])
-    if not inside.any():                       # a very coarse photo
-        inside, outside = steps == 1, steps == -1
-    differs = np.linalg.norm(
-        colours[:, inside].mean(axis=1) - colours[:, outside].mean(axis=1), axis=1,
-    ) >= EDGE_CONTRAST
-    return float((sharp & differs).mean())
+    sharp = np.zeros(colours.shape[:2], np.uint8)
+    sharp[:, 2:-2] = np.linalg.norm(colours[:, 4:] - colours[:, :-4], axis=2) >= EDGE_CONTRAST
+    return cv2.dilate(sharp, np.ones((1, 3), np.uint8))
 
 
-def straighten(mask: np.ndarray, lab: np.ndarray, mm_per_px: float) -> Straightened:
-    """``mask`` (non-zero = stone) with the notches of dark veins filled.
-    ``lab`` is the picture in Lab colours, the same size; ``mm_per_px``
-    its scale."""
+def _to_sawn_edge(lab, p, q, inward, mm_per_px):
+    """The line from ``p`` to ``q`` moved (each end by itself) to where the
+    most of it lies on a sharp edge. ``(p, q, share)``."""
+    length = float(np.hypot(*(q - p)))
+    u = np.linspace(0.03, 0.97, 400)
+    line = p + u[:, None] * (q - p)
+    steps = np.arange(-int(LOOK_OUT_MM / mm_per_px), int(LOOK_IN_MM / mm_per_px) + 1)
+    sharp = _across(lab, line, inward, steps)
+    n, rows = len(steps), np.arange(len(u))[:, None]
+    ends = np.arange(n)
+    turn = int(MAX_TURN_MM / mm_per_px)
+    shares = np.full((n, n), -1.0, np.float32)
+    for a in ends:                              # shift at p; all shifts at q
+        near = ends[max(0, a - turn):a + turn + 1]
+        idx = (a * (1 - u)[:, None] + near[None] * u[:, None]).round().astype(int)
+        # Between equals, the one least turned from the first line.
+        shares[a, near] = sharp[rows, idx].mean(axis=0) - 1e-4 * np.abs(near - a)
+    # A grainy stone has small edges everywhere, so lines further in can
+    # score as well: the sawn edge is the outermost of the good ones.
+    middle = (ends[:, None] + ends[None]) / 2.0
+    good = shares >= shares.max() - 0.03
+    good &= middle <= middle[good].min() + SAME_LINE_MM / mm_per_px
+    at = np.unravel_index(np.where(good, shares, -1.0).argmax(), shares.shape)
+    best = float(shares[at])
+    if length < 10 or best < LINE_SHARE:
+        return p, q, best
+    return p + steps[at[0]] * inward, q + steps[at[1]] * inward, best
+
+
+def _rough(bgr: np.ndarray, mm_per_px: float, shape) -> np.ndarray:
+    """Where the picture has texture, at the size ``shape``. The middle
+    value of the changes nearby is taken, so one sharp rim (a roller, a
+    rail) does not make the smooth table around it look like stone."""
+    grey = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    step = max(1, int(round(GRAIN_MM / mm_per_px)))
+    padded = cv2.copyMakeBorder(grey, step, step, step, step, cv2.BORDER_REPLICATE)
+    change = np.maximum(
+        cv2.absdiff(padded[2 * step:, step:-step], padded[:-2 * step, step:-step]),
+        cv2.absdiff(padded[step:-step, 2 * step:], padded[step:-step, :-2 * step]))
+    n = max(3, 2 * int(ROUGH_MM / mm_per_px / 2) + 1)
+    middle = cv2.medianBlur(change, n)
+    return cv2.resize(middle, (shape[1], shape[0]), interpolation=cv2.INTER_AREA) > ROUGH
+
+
+def straighten(mask: np.ndarray, bgr: np.ndarray, mm_per_px: float,
+               yellow: np.ndarray) -> Straightened:
+    """``mask`` (non-zero = stone) put on the sawn edges. ``bgr`` is the
+    picture, of any size, and ``yellow`` its rollers (non-zero);
+    ``mm_per_px`` is the scale of the MASK."""
     out = Straightened(mask.copy())
     tol = max(1.5, FIT_MM / mm_per_px)
     lines = {}
@@ -161,22 +209,16 @@ def straighten(mask: np.ndarray, lab: np.ndarray, mm_per_px: float) -> Straighte
         if line is None:
             return out                 # not a slab with four sides: leave it alone
         lines[side] = line
-    corners = [
+    pts = np.array([
         _cross(lines["top"], lines["left"]), _cross(lines["top"], lines["right"]),
         _cross(lines["bottom"], lines["right"]), _cross(lines["bottom"], lines["left"]),
-    ]
-    quad = np.zeros_like(mask)
-    cv2.fillPoly(quad, [np.round(np.array(corners)).astype(np.int32)], 255)
-    gaps = cv2.subtract(quad, mask)
-
-    pts = np.array(corners)
+    ])
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+    k = bgr.shape[1] / mask.shape[1]             # mask pixels -> picture pixels
+    fine = mm_per_px / k
     middle = pts.mean(axis=0)
     ends = {"top": (0, 1), "right": (1, 2), "bottom": (2, 3), "left": (3, 0)}
-    # The mouth of a gap is read a little inside the line, where the
-    # outline itself no longer wobbles.
-    shallow = SHALLOW_MM / mm_per_px
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(gaps, 4)
-    mouths: dict[int, list[tuple[str, float, int]]] = {}
+    moved, inwards, sure = {}, {}, set()
     for side, (i, j) in ends.items():
         p, q = pts[i], pts[j]
         length = float(np.hypot(*(q - p)))
@@ -186,29 +228,131 @@ def straighten(mask: np.ndarray, lab: np.ndarray, mm_per_px: float) -> Straighte
         inward = np.array([-along[1], along[0]])
         if np.dot(middle - p, inward) < 0:
             inward = -inward
+        a, b, share = _to_sawn_edge(lab, (p + 0.5) * k - 0.5, (q + 0.5) * k - 0.5, inward, fine)
+        moved[side], inwards[side] = (a, b), inward
+        if share >= LINE_SHARE:
+            sure.add(side)
+
+    def meet(one: str, two: str) -> np.ndarray:
+        (p, q), (r, s) = moved[one], moved[two]
+        d, e = q - p, s - r
+        t = np.linalg.solve(np.array([d, -e]).T, r - p)[0]
+        return p + t * d
+    pts = np.array([meet("top", "left"), meet("top", "right"),
+                    meet("bottom", "right"), meet("bottom", "left")])
+    quad = np.zeros_like(mask)
+    small = (pts + 0.5) / k - 0.5
+    cv2.fillPoly(quad, [np.round(small).astype(np.int32)], 255)
+    # Outside a sawn edge there is no stone.
+    ys, xs = np.nonzero(mask)
+    for side in sure:
+        p = (moved[side][0] + 0.5) / k - 0.5
+        beyond = ((xs - p[0]) * inwards[side][0] + (ys - p[1]) * inwards[side][1]) < -0.7
+        out.mask[ys[beyond], xs[beyond]] = 0
+    rough = _rough(bgr, fine, mask.shape)
+    roller = cv2.resize(yellow, (mask.shape[1], mask.shape[0]), interpolation=cv2.INTER_AREA) > 127
+
+    # Along each side: where is the sawn edge seen on the line?
+    reach = max(3, int(np.ceil(ON_LINE_MM / fine)))
+    deep = int(LOOK_IN_MM / fine)
+    where = {}
+    table = np.zeros_like(mask)
+    broken = np.zeros_like(mask)          # everything behind such a stretch
+    mouth = np.zeros_like(mask)           # and what lies right at the line
+    for side, (i, j) in ends.items():
+        p, q = pts[i], pts[j]
+        length = float(np.hypot(*(q - p)))
+        along = (q - p) / length
         line = p + np.arange(0, length, 1.0)[:, None] * along
-        probe = (line + shallow * inward).round().astype(int)
-        px = np.clip(probe[:, 0], 0, mask.shape[1] - 1)
-        py = np.clip(probe[:, 1], 0, mask.shape[0] - 1)
-        ids = labels[py, px]
-        for k in np.unique(ids[ids > 0]):
-            mouth = line[ids == k]
-            mouths.setdefault(int(k), []).append(
-                (side, _edge_visible(lab, mouth, inward, mm_per_px), len(mouth)))
+        sharp = _across(lab, line, inwards[side], np.arange(-reach - 2, deep + 3))
+        seen = sharp[:, 2:2 * reach + 3].any(axis=1)
+        where[side] = line
+        # 4. Long stretches without the edge: how deep is the first one?
+        size = max(3, int(BREAK_MM / fine))
+        missing = np.convolve(np.pad(~seen, size, "edge"), np.ones(size) / size, "same")[size:-size] > 0.6
+        # A break goes on where a rail happens to lie on the line for a
+        # while, and up to the corner it is next to.
+        runs = np.flatnonzero(np.diff(np.concatenate([[0], missing.astype(np.int8), [0]])))
+        bridge, last = int(BRIDGE_MM / fine), -1
+        for a, b in zip(runs[::2], runs[1::2]):
+            if b - a < size:
+                missing[a:b] = False
+                continue
+            if last < 0:
+                last = 0 if a <= bridge / 2 else a
+            if a - last <= bridge:
+                missing[last:a] = True
+            last = b
+        if last >= 0 and len(missing) - last <= bridge / 2:
+            missing[last:] = True
+        rest = sharp[:, 2 * reach + 3:]
+        depth = np.where(rest.any(axis=1), rest.argmax(axis=1), 0) + reach
+        n, labels = cv2.connectedComponents(missing.astype(np.uint8)[None])
+        for m in range(1, n):
+            at = np.nonzero(labels[0] == m)[0]
+            if len(at) < size:
+                continue
+            far = line[at] + BEHIND_MM / fine * inwards[side]
+            ring = np.vstack([line[at], far[::-1]])
+            cv2.fillPoly(broken, [np.round((ring + 0.5) / k - 0.5).astype(np.int32)], 255)
+            lip = line[at] + 1.5 * HALO_MM / fine * inwards[side]
+            ring = np.vstack([line[at], lip[::-1]])
+            cv2.fillPoly(mouth, [np.round((ring + 0.5) / k - 0.5).astype(np.int32)], 255)
+            if side not in sure:
+                continue
+            inner = line[at] + depth[at][:, None] * inwards[side]
+            ring = np.vstack([line[at], inner[::-1]])
+            cv2.fillPoly(table, [np.round((ring + 0.5) / k - 0.5).astype(np.int32)], 255)
+    lost = (table > 0) & ~rough & (quad > 0)
+    lost = cv2.morphologyEx(lost.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    out.mask[lost > 0] = 0
+
+    # 3. The gaps between the outline and the lines. A broken corner and a
+    # vein are often one gap, so it is judged piece by piece: behind a
+    # stretch without the sawn edge, what is smooth stays a gap (with the
+    # borders of what shows there); the rest must be stone by its look.
+    gaps = cv2.subtract(quad, out.mask)
+    halo = max(1, int(round(HALO_MM / mm_per_px)))
+    behind = (broken > 0) & (gaps > 0)
+    # The table reaches the line; a smooth patch further in is stone.
+    _, parts = cv2.connectedComponents((behind & (~rough | roller)).astype(np.uint8), connectivity=4)
+    shows = np.isin(parts, np.unique(parts[(mouth > 0) & (parts > 0)]))
+    stay = cv2.dilate((shows & (parts > 0)).astype(np.uint8), np.ones((2 * halo + 1, 2 * halo + 1), np.uint8))
+    stay = ((stay > 0) & behind) | (lost > 0)
+    rest = np.where((gaps > 0) & ~stay, 255, 0).astype(np.uint8)
+    n, labels, _, _ = cv2.connectedComponentsWithStats(rest, 4)
     filled, kept = set(), set()
-    for k in range(1, n):
-        seen = mouths.get(k)
-        if not seen:                   # a shallow wobble along the line
-            out.mask[labels == k] = 255
-            continue
-        # A gap round a corner opens on two sides: both must show an edge.
-        if all(share >= EDGE_SHARE for _, share, _ in seen):
-            gap = np.pad((labels == k).astype(np.uint8), 1)
-            out.mask[labels == k] = 255
-            if 2 * cv2.distanceTransform(gap, cv2.DIST_L2, 5).max() * mm_per_px >= REPORT_MM:
-                filled.update(side for side, _, _ in seen)
+
+    def near_sides(own: np.ndarray) -> list[str]:
+        found = []
+        for side in SIDES:
+            probe = where[side] + SHALLOW_MM / fine * inwards[side]
+            probe = ((probe + 0.5) / k - 0.5).round().astype(int)
+            if own[np.clip(probe[:, 1], 0, mask.shape[0] - 1),
+                   np.clip(probe[:, 0], 0, mask.shape[1] - 1)].any():
+                found.append(side)
+        return found
+    for g in range(1, n):
+        own = labels == g
+        size = 2 * cv2.distanceTransform(
+            np.pad(own.astype(np.uint8), 1), cv2.DIST_L2, 5).max() * mm_per_px
+        good = size < SMALL_MM or float(rough[own].mean()) >= ROUGH_SHARE
+        if good and (own & behind).any():
+            # Next to a break: stone hangs on to the stone more than it
+            # borders on the table (a wheel, the end of a rail).
+            rim = (cv2.dilate(own.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & ~own
+            good = np.count_nonzero(rim & (out.mask > 0)) > np.count_nonzero(rim & stay)
+        if good:
+            out.mask[own] = 255
+            if size >= REPORT_MM:
+                filled.update(near_sides(own))
         else:
-            kept.update(side for side, _, _ in seen)
+            stay |= own
+    # Slivers of a break are not worth a notch; a real one stays.
+    stay = cv2.morphologyEx(stay.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)) > 0
+    out.mask[(quad > 0) & (gaps > 0)] = 255
+    out.mask[stay] = 0
+    kept.update(near_sides(stay))
     out.filled = [s for s in SIDES if s in filled]
     out.kept = [s for s in SIDES if s in kept]
     return out

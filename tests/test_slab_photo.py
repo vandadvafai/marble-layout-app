@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from shapely.geometry import Point, Polygon, box
 
 from placement_engine.api.main import app
+from placement_engine.slab_photo.sides import straighten
 from placement_engine.slab_photo import duplicates
 from placement_engine.slab_photo.analyse import PhotoInputError, analyse_photo
 from placement_engine.slab_photo.benchmark import load_benchmark, run_benchmark
@@ -535,6 +536,55 @@ def test_a_notch_with_the_table_showing_through_is_kept():
              (2250, 200), (2250, 1600), (350, 1600)]
     result, _ = analyse_photo(encode(draw_photo(stone=stone)), 185, 135, mm_per_px=MM_PER_PX)
     assert not Polygon(result.stone_outline_mm).contains(Point(1150, 250))
+
+
+def _stone_on_a_table(break_at_corner=False):
+    """1 mm per pixel: a dark, grainy stone (x 200-1400, y 150-900) on a
+    smooth dark table, with a light rail right under it, interrupted by
+    rollers. ``(picture, true stone mask, rollers)``."""
+    rng = np.random.default_rng(3)
+    img = np.full((1100, 1600, 3), 45, np.uint8)
+    img[900:925] = 170                                        # the rail
+    rollers = np.zeros(img.shape[:2], np.uint8)
+    for x in (300, 700, 1100, 1330):
+        rollers[800:980, x:x + 90] = 255
+    img[rollers > 0] = (60, 205, 232)
+    stone = np.zeros(img.shape[:2], np.uint8)
+    outline = [(200, 150), (1400, 150), (1400, 900), (200, 900)]
+    if break_at_corner:
+        outline[2:3] = [(1400, 780), (1180, 900)]
+    cv2.fillPoly(stone, [np.array(outline)], 255)
+    grain = np.repeat(np.repeat(rng.integers(20, 130, (367, 534)), 3, 0), 3, 1)[:1100, :1600]
+    img[stone > 0] = np.repeat(grain[..., None], 3, 2)[stone > 0]
+    return img, stone, rollers
+
+
+# Every side of that stone within 5 mm.
+WITHIN_5_MM = (1190 * 740) / (1200 * 750)
+
+
+def _same(a, b):
+    a, b = a > 0, b > 0
+    return (a & b).sum() / (a | b).sum()
+
+
+def test_a_rail_under_the_stone_is_not_stone():
+    img, stone, rollers = _stone_on_a_table()
+    wrong = stone.copy()
+    wrong[900:925, 200:1400] = 255                            # the rail taken for stone
+    got = straighten(wrong, img, 1.0, rollers).mask
+    assert _same(got, stone) > WITHIN_5_MM and not got[906:].any()
+
+
+def test_a_broken_corner_next_to_a_dark_vein():
+    # Colour alone lost the whole corner. The grainy part is given back,
+    # the part where table and roller show through is not.
+    img, stone, rollers = _stone_on_a_table(break_at_corner=True)
+    lost = stone.copy()
+    cv2.fillPoly(lost, [np.array([(1400, 500), (1400, 900), (800, 900)])], 0)
+    got = straighten(lost, img, 1.0, rollers).mask
+    assert _same(got, stone) > WITHIN_5_MM
+    assert got[700, 1300] and not got[880, 1380] and not got[885, 1290]
 
 
 def test_stickers_at_the_scale_of_the_real_photos():

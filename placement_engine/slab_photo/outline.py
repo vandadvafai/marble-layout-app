@@ -186,8 +186,12 @@ def find_stone(
     lab = cv2.cvtColor(work, cv2.COLOR_BGR2LAB).astype(np.float32)
     filled: list[str] = []
     if mm_per_px:
-        straight = straighten(stone, lab, mm_per_px * w0 / w)
-        stone, filled = straight.mask, straight.filled
+        straight = straighten(stone, bgr, mm_per_px * w0 / w, yellow_mask(bgr))
+        filled = straight.filled
+        # Without the slivers left between a break and a line.
+        stone = _largest_component(cv2.morphologyEx(straight.mask, cv2.MORPH_OPEN, small), centre)
+        if not stone.any():
+            return None
 
     area_share = float(np.count_nonzero(stone)) / (h * w)
     if area_share < 0.08:

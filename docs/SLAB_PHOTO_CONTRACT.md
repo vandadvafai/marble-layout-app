@@ -76,12 +76,14 @@ about the stone's colour. The table, its rails and its yellow rollers are not
 stone. `stone_outline_confidence` (0 to 1) says how clearly stone and table
 differ along the edge; below 0.25 a warning asks you to check the outline.
 
-The stone is taken to have four straight sides. A straight line is fitted to
-each, and a notch that a **dark vein** cuts into the edge is filled when the
-stone's edge can still be seen along that line; a warning names the sides. Where
-the table shows through (a **broken corner**, a torn edge) the gap stays. When in
-doubt it stays, which leads to an inspection. A chip less than about 5 cm deep
-with backing mesh across it can be taken for a vein.
+The stone is taken to have four straight sides. Each side is put on its **sawn
+edge**: the one straight line along which the photo shows a sharp edge nearly all
+the way. A rail under the stone is therefore not counted as stone. A notch that a
+**dark vein** cuts into the outline is filled when it has the texture of stone;
+where the smooth table, a rail or a roller shows through (a **broken corner**, a
+torn edge) the gap stays. A stone that is as dark and as smooth as the table can
+still lose a notch: that leads to an inspection. Filled areas more than 100 mm
+deep are named in a warning.
 
 `stone_corners_mm` are the four corners of the box around the stone. A corner
 that has broken off is still where the stone's corner was.
@@ -247,7 +249,7 @@ note              = ترک گوشه بالا چپ، غیر قابل ترمیم
 ```json
 {
   "contract_version": "1",
-  "engine_version": "0.1.43",
+  "engine_version": "0.1.44",
   "units": "mm, origin top-left of the photo, x right, y down",
   "approved": false,
   "sha256": "18447d4d3dc1f47e05f326b1b77062f0cbeebc5c24709f0ad23d8ff0991b084b",
