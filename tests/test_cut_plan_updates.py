@@ -24,6 +24,7 @@ from tests.cut_plan_helpers import hand_plan, hcut, piece, slab, vcut
 
 RULES = CuttingRules()
 HARD = RULES.with_overrides({"run_out_mm": {"value": 100, "kind": "never_break"}})
+SOFT = RULES.with_overrides({"run_out_mm": {"value": 100, "kind": "prefer"}})
 URL = "/api/v1/cut-plans"
 client = TestClient(app)
 
@@ -61,9 +62,9 @@ def _clash_job():
     return s, pcs
 
 
-def test_run_out_clash_is_a_warning_counted_per_slab_by_default():
+def test_run_out_clash_is_a_warning_counted_per_slab_when_the_rule_is_prefer():
     s, pcs = _clash_job()
-    options = suggest_cut_plans([s], pcs, RULES)
+    options = suggest_cut_plans([s], pcs, SOFT)
     _all_pass(options)
     best = options[0]
     assert best.figures.pieces_not_placed == 0
@@ -541,11 +542,12 @@ def test_overlap_is_checked_on_the_real_outline_not_the_bounding_rectangle():
 
 def test_cut_whole_reserves_the_full_rectangle_and_says_it_is_shaped_later():
     s = slab("FLOOR-1")
-    # A small piece locked inside the L's missing corner.
+    # A small piece locked inside the L's missing corner. Its cuts end next
+    # to the L, so the run-out only warns here: this test is about outlines.
     in_the_notch = _locked("R", 500, 250, 450.0, 325.0)
 
     whole = _locked("L1", 1000, 600, 0.0, 0.0, outline=L_SHAPE, cut_whole=True)
-    (option, *_) = suggest_cut_plans([s], [whole, in_the_notch], RULES, pattern="vein_matched")
+    (option, *_) = suggest_cut_plans([s], [whole, in_the_notch], SOFT, pattern="vein_matched")
     assert option.check.passed
     assert "overlaps locked piece L1#1" in option.unplaced[0].reason   # the corner is taken
     (p,) = option.slabs[0].pieces
@@ -558,7 +560,7 @@ def test_cut_whole_reserves_the_full_rectangle_and_says_it_is_shaped_later():
     # Kept to its outline, the same L is cut from the DXF instead, and
     # the stone in its missing corner can be used.
     kept = _locked("L1", 1000, 600, 0.0, 0.0, outline=L_SHAPE)
-    (option, *_) = suggest_cut_plans([s], [kept, in_the_notch], RULES, pattern="vein_matched")
+    (option, *_) = suggest_cut_plans([s], [kept, in_the_notch], SOFT, pattern="vein_matched")
     assert option.check.passed and not option.unplaced
     assert all(c.serves == ["R#1"] for c in option.slabs[0].cuts)
     assert "needs_dxf" in _placed(option)["L1#1"][1].flags

@@ -17,6 +17,7 @@ URL = "/api/v1/cut-plans"
 
 
 HARD_RUN_OUT = {"run_out_mm": {"value": 100, "kind": "never_break"}}
+SOFT_RUN_OUT = {"run_out_mm": {"value": 100, "kind": "prefer"}}
 
 
 def _request(**extra) -> dict:
@@ -124,17 +125,18 @@ def test_check_works_out_cuts_for_a_hand_made_layout():
         ],
     }]}
     # " ST 02 " is not lined up with its neighbours and sits closer than the
-    # run-out. By default that is a warning, counted on the slab ...
-    data = client.post(f"{URL}/check", json={**body, "plan": plan}).json()
+    # run-out. As "prefer" that is a warning, counted on the slab ...
+    data = client.post(f"{URL}/check", json={**body, "plan": plan, "rules": SOFT_RUN_OUT}).json()
     assert data["cuts_were_derived"] is True
     assert data["check"]["passed"] is True, data["check"]["errors"]
     assert "run_out_clear" in {w["rule"] for w in data["check"]["warnings"]}
     assert data["plan"]["slabs"][0]["run_out_clashes"] >= 1
     assert data["plan"]["figures"]["run_out_clashes"] >= 1
-    # ... and as a hard rule the slab cannot be cut as laid out.
-    data = client.post(f"{URL}/check", json={**body, "plan": plan, "rules": HARD_RUN_OUT}).json()
-    assert data["check"]["passed"] is False
-    assert "run_out_clear" in {e["rule"] for e in data["check"]["errors"]}
+    # ... and as a hard rule, the default, it cannot be cut as laid out.
+    for rules in (HARD_RUN_OUT, {}):
+        data = client.post(f"{URL}/check", json={**body, "plan": plan, "rules": rules}).json()
+        assert data["check"]["passed"] is False
+        assert "run_out_clear" in {e["rule"] for e in data["check"]["errors"]}
 
     plan["slabs"][0]["pieces"][3]["y_mm"] = 700   # 100 mm clear of the pieces below
     plan["slabs"][0]["pieces"][3]["x_mm"] = 1100
@@ -167,8 +169,11 @@ def test_check_collision_rule_through_the_api():
     assert run(1003.5)["check"]["passed"] is False
     assert run(1100)["check"]["passed"] is True
 
-    # Default rules: the same clash is a warning with a count, not an error.
-    rules = None
+    rules = None                     # the default is the hard rule
+    assert run(1003.5)["check"]["passed"] is False
+
+    # As "prefer" the same clash is a warning with a count, not an error.
+    rules = SOFT_RUN_OUT
     soft = run(1003.5)
     assert soft["check"]["passed"] is True
     assert soft["plan"]["figures"]["run_out_clashes"] == 1

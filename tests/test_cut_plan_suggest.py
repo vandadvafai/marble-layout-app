@@ -222,18 +222,37 @@ def test_curved_edge_is_flagged_waterjet():
 
 
 def test_material_minimum_width_warnings():
-    granite = slab(material="granite")
-    narrow = suggest_cut_plans([granite], [piece("N", 500, 30)], RULES)[0]
-    assert any("under the minimum 40 mm for granite" in w
-               for w in narrow.slabs[0].pieces[0].warnings)
-    assert narrow.figures.pieces_placed == 1  # a warning, not a refusal
+    def warned(length, width, **stone):
+        o = suggest_cut_plans([slab(**stone)], [piece("N", length, width)], RULES)[0]
+        assert o.check.passed and o.figures.pieces_placed == 1    # never a refusal
+        return " ".join(o.slabs[0].pieces[0].warnings)
 
-    long_thin = suggest_cut_plans([granite], [piece("T", 1500, 60)], RULES)[0]
-    assert any("may break" in w for w in long_thin.slabs[0].pieces[0].warnings)
+    # (stone, length, the factory's minimum width up to that length)
+    marble, dense = {"material": "marble"}, {"material": "granite", "dense": True}
+    light, quartz = {"material": "granite", "dense": False}, {"material": "quartzite"}
+    for stone, length, minimum in (
+        (marble, 1000, 50), (marble, 1001, 60), (marble, 2000, 60), (marble, 2900, 70),
+        (dense, 1000, 40), (dense, 1001, 50), (dense, 2000, 50), (dense, 2900, 70),
+        (light, 500, 60), (light, 1500, 60), (quartz, 1500, 60),
+    ):
+        assert warned(length, minimum, **stone) == "", (stone, length)
+        assert f"under the minimum {minimum} mm" in warned(length, minimum - 1, **stone)
 
-    marble = suggest_cut_plans([slab(material="marble")], [piece("N", 1500, 30)], RULES)[0]
-    assert not marble.slabs[0].pieces[0].warnings  # not set for marble
-    assert "min_piece_width_by_material_mm.marble" in marble.check.not_checked
+    # Longer than the list goes: likely to break. A wide piece is fine.
+    for stone in (light, quartz):
+        assert "likely to break" in warned(1501, 60, **stone)
+        assert warned(1501, 400, **stone) == ""
+    # "dense" left out, or the stone not named: the stricter rule.
+    assert "under the minimum 60 mm" in warned(900, 45, material="granite")
+    assert "under the minimum 60 mm" in warned(900, 55, material="other")
+
+    # Editable, and only ever a warning.
+    own = RULES.with_overrides({"min_piece_width_by_length_mm": {"marble": [[3000, 30]]}})
+    o = suggest_cut_plans([slab(material="marble")], [piece("N", 1500, 30)], own)[0]
+    assert not o.slabs[0].pieces[0].warnings
+    with pytest.raises(ValueError):
+        RULES.with_overrides({"min_piece_width_by_length_mm": {
+            "value": {"marble": [[3000, 30]]}, "kind": "never_break"}})
 
 
 def test_offcuts_are_classified_by_ownership():

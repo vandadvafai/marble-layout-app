@@ -26,7 +26,9 @@ DefectAction = Literal["avoid", "show", "ask"]
 OffcutClass = Literal["keep_as_stock", "return_to_customer", "sample", "discard"]
 Objective = Literal[
     "least_waste", "largest_offcut", "fewest_cuts", "with_approval",
+    "with_lifting",
 ]
+LiftAction = Literal["lift_piece", "move_part"]
 SlabStatus = Literal["ok_to_cut", "cracked_ok", "checked_ok", "not_cleared"]
 Pattern = Literal["random", "fixed", "vein_matched", "bookmatch"]
 Rotation = Literal[0, 90, 180, 270]
@@ -75,6 +77,9 @@ class SlabIn(_In):
     thickness_cm: Optional[float] = Field(default=None, gt=0)
     ownership: Ownership = "company"
     material: Material = "other"
+    # Dense stone (black granite): thinner strips hold. Left out = not
+    # known, and the stricter minimum width is used.
+    dense: Optional[bool] = None
     finish: str = ""
     defects: list[DefectIn] = Field(default_factory=list)
     # A slab with status "not_cleared", or with no status, is never used.
@@ -158,6 +163,34 @@ class PlacedPiece(_Out):
     warnings: list[str] = Field(default_factory=list)
 
 
+class CutPart(_Out):
+    """One go of the saw on a line that is too long for the machine. The
+    stone is moved between two parts."""
+
+    start_mm: tuple[float, float]
+    end_mm: tuple[float, float]
+    length_mm: float   # on the stone
+
+
+class LiftingStep(_Out):
+    """STOP: the operator stops the blade after cut ``after_cut`` and
+    lifts something out of the way before going on."""
+
+    stop: int                       # 1, 2, 3 ... on this slab
+    after_cut: int
+    # "lift_piece" = lift finished pieces, already cut free on all sides.
+    # "move_part"  = no piece in the way is finished yet: move a separated
+    #                part of the slab, with these pieces in it, aside. They
+    #                are cut there afterwards.
+    action: LiftAction = "lift_piece"
+    pieces: list[str] = Field(default_factory=list)
+    # move_part: the cut that separates the part.
+    along_cut: Optional[int] = None
+    # The cuts that need the room.
+    makes_room_for: list[int] = Field(default_factory=list)
+    text: str = ""
+
+
 class Cut(_Out):
     order: int
     orientation: Literal["horizontal", "vertical"]
@@ -167,13 +200,21 @@ class Cut(_Out):
     length_mm: float
     blade_width_mm: float
     edge_to_edge: bool = False
-    # Only when pieces may be moved between cuts: the cut runs right
-    # through the part it is cutting, which earlier cuts separated from
-    # the rest of the slab. Such a cut has no run-out problem.
+    # Only after a "move_part" step: the cut runs right through the part
+    # it is cutting, which was moved away from the rest of the slab.
     through_part: bool = False
     stops_inside_slab: bool = False
     shared: bool = False
     serves: list[str] = Field(default_factory=list)
+    # The length on the real stone (the same as length_mm when the stone
+    # outline is not known). This is what the machine limits look at.
+    machine_length_mm: Optional[float] = None
+    # Over cut_length_normal_mm, but still possible in one go.
+    near_machine_limit: bool = False
+    # Over cut_length_max_mm: the parts, in order. The stone is moved
+    # between two parts. Empty = cut in one go.
+    parts: list[CutPart] = Field(default_factory=list)
+    stone_moves: int = 0
 
 
 class OffcutOut(_Out):
@@ -206,6 +247,7 @@ class SlabPlan(_Out):
     width_mm: float
     ownership: Ownership = "company"
     material: Material = "other"
+    dense: Optional[bool] = None
     status: Optional[SlabStatus] = None
     slab_group: Optional[str] = None
     plus_mark: bool = False
@@ -214,7 +256,12 @@ class SlabPlan(_Out):
     needs_approval: bool = False
     stone_outline_mm: Optional[list[tuple[float, float]]] = None
     pieces: list[PlacedPiece] = Field(default_factory=list)
+    # In the suggested order. The operator may change it or skip a line,
+    # but nothing planned after a STOP may be cut before it.
     cuts: list[Cut] = Field(default_factory=list)
+    lifting_steps: list[LiftingStep] = Field(default_factory=list)
+    lifting_stops: int = 0
+    stone_moves: int = 0
     offcuts: list[OffcutOut] = Field(default_factory=list)
     defects: list[DefectOut] = Field(default_factory=list)
     used_area_m2: float = 0.0
@@ -273,6 +320,12 @@ class OptionFigures(_Out):
     pieces_outside_usable: int = 0
     pieces_needing_approval: int = 0
     slabs_needing_approval: int = 0
+    lifting_stops: int = 0
+    # Of these, stops at which an unfinished part is moved aside.
+    parts_moved_aside: int = 0
+    stone_moves: int = 0
+    cuts_near_machine_limit: int = 0
+    cuts_over_machine_limit: int = 0
 
 
 class PlanOption(_Out):
@@ -286,6 +339,10 @@ class PlanOption(_Out):
     needs_approval: bool = False
     # Why an option that needs approval is offered ("saves 1 slab", ...).
     approval_reason: str = ""
+    # True = the operator has to stop the blade and lift something.
+    lifting: bool = False
+    # Why an option with lifting is offered ("places 9 more pieces", ...).
+    lifting_reason: str = ""
     figures: OptionFigures = Field(default_factory=OptionFigures)
     slabs: list[SlabPlan] = Field(default_factory=list)
     unplaced: list[UnplacedPiece] = Field(default_factory=list)

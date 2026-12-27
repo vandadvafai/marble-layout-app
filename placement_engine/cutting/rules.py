@@ -25,7 +25,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 RuleKind = Literal["never_break", "prefer"]
 RuleStatus = Literal["confirmed", "unconfirmed"]
 
-CUTTING_RULES_VERSION = "4"
+CUTTING_RULES_VERSION = "5"
+
+# The factory's cutting blades. Any other width can be sent, but is then
+# marked unconfirmed.
+FACTORY_BLADES_MM = (3.0, 3.2, 3.5)
+
+# Rules that no longer exist. Still accepted in a request, and ignored, so
+# that a caller who sends old rules back is not refused.
+RETIRED_RULES = ("long_piece_length_mm",)
 
 MATERIALS = ("marble", "granite", "quartzite", "other")
 
@@ -94,6 +102,36 @@ class MaterialLengthRule(_Rule):
         return self
 
 
+WIDTH_CLASSES = ("marble", "granite_dense", "granite_light", "quartzite")
+
+
+class WidthByLengthRule(_Rule):
+    """Minimum piece width by stone and piece length: for each stone a
+    list of ``[up to this length, minimum width]`` steps, in mm. An empty
+    list = not set for that stone. Only ever a warning."""
+
+    value: dict[str, list[tuple[float, float]]]
+    unit: str = "mm: [up to length, minimum width]"
+
+    @model_validator(mode="after")
+    def _ordered_steps(self) -> "WidthByLengthRule":
+        if self.kind != "prefer":
+            raise ValueError("the minimum width by length is a warning: kind must be 'prefer'")
+        for name, steps in self.value.items():
+            if name not in WIDTH_CLASSES:
+                raise ValueError(
+                    f"unknown stone {name!r}; expected one of {WIDTH_CLASSES}"
+                )
+            lengths = [a for a, _ in steps]
+            if any(a <= 0 or b < 0 for a, b in steps) or lengths != sorted(set(lengths)):
+                raise ValueError(
+                    f"{name}: lengths must be above 0 and rising, widths not negative"
+                )
+        for name in WIDTH_CLASSES:
+            self.value.setdefault(name, [])
+        return self
+
+
 class CuttingRules(BaseModel):
     """The full, validated rule set used for one cut-plan request."""
 
@@ -107,27 +145,29 @@ class CuttingRules(BaseModel):
         value=3.5, kind="never_break", status="confirmed",
         note=(
             "Pieces that share one straight cut line are separated by the "
-            "blade only. Factory range 3.25-3.5 mm. No gap at the slab edge."
+            "blade only. The factory's blades are 3.0 and 3.2 mm; 3.5 mm is "
+            "the default. Choose per job. No gap at the slab edge."
         ),
     )
     run_out_mm: LengthRule = LengthRule(
-        value=100.0, kind="prefer", status="unconfirmed",
+        value=100.0, kind="never_break", status="confirmed",
         note=(
-            "The blade runs this far past the end of a cut. That strip, one "
-            "blade wide, should not touch any piece. It may cross waste, a "
-            "cut line or the slab edge. A WARNING (clashes are counted per "
-            "slab) until it is confirmed at the machine; set kind to "
-            "never_break to make it a hard rule again."
+            "The blade runs this far past the end of a cut, in the blade's "
+            "direction. That strip, one blade wide, must not enter another "
+            "piece. Running into waste, along an earlier cut or past the "
+            "slab edge is fine. Set kind to prefer to count clashes as "
+            "warnings instead."
         ),
     )
     pieces_can_be_moved_between_cuts: SwitchRule = SwitchRule(
-        value=False, kind="never_break", status="unconfirmed",
+        value=False, kind="never_break", status="confirmed",
         note=(
-            "False: pieces stay where they are until the whole slab is "
-            "finished, so a cut that stops inside the slab needs its "
-            "run-out clear. True: after a cut that runs right through a "
-            "part, the two parts are moved apart and each is cut on its "
-            "own; such a cut has no run-out problem."
+            "The factory can do this: the operator stops the blade, lifts a "
+            "piece that is already cut free, and continues. False: only "
+            "plans without lifting are offered. True: a plan with lifting "
+            "is offered as well, when it places more pieces or saves a "
+            "slab. Every stop is listed in lifting_steps. Off by default so "
+            "that nobody receives a plan with stops without asking for it."
         ),
     )
     allow_rotation_90: SwitchRule = SwitchRule(
@@ -139,6 +179,25 @@ class CuttingRules(BaseModel):
     )
     max_cut_length_mm: OptionalLengthRule = OptionalLengthRule(
         value=None, kind="never_break", status="unconfirmed",
+        note=(
+            "Optional hard limit, normally not set. The saw's own limits are "
+            "cut_length_normal_mm and cut_length_max_mm."
+        ),
+    )
+    cut_length_normal_mm: LengthRule = LengthRule(
+        value=3100.0, kind="prefer", status="confirmed",
+        note=(
+            "Cuts up to this length are normal. Longer ones, up to "
+            "cut_length_max_mm, are allowed and marked near_machine_limit. "
+            "Measured to the real stone edge when the outline is known."
+        ),
+    )
+    cut_length_max_mm: LengthRule = LengthRule(
+        value=3200.0, kind="never_break", status="confirmed",
+        note=(
+            "The longest cut in one go. A longer line is cut in parts: cut "
+            "the first part, move the stone, continue. Each move is counted."
+        ),
     )
     inside_corner_stop_mm: LengthRule = LengthRule(
         value=70.0, kind="prefer", status="unconfirmed",
@@ -147,20 +206,35 @@ class CuttingRules(BaseModel):
             "rest is cut by hand."
         ),
     )
-    min_piece_width_by_material_mm: MaterialLengthRule = MaterialLengthRule(
-        value={"marble": None, "granite": 40.0, "quartzite": 70.0, "other": None},
-        kind="prefer", status="unconfirmed",
-        note="Narrower pieces get a warning. None = not set for that material.",
+    min_piece_width_by_length_mm: WidthByLengthRule = WidthByLengthRule(
+        value={
+            "marble": [(1000.0, 50.0), (2000.0, 60.0), (3000.0, 70.0)],
+            "granite_dense": [(1000.0, 40.0), (2000.0, 50.0), (3000.0, 70.0)],
+            "granite_light": [(1500.0, 60.0)],
+            "quartzite": [(1500.0, 60.0)],
+        },
+        kind="prefer", status="confirmed",
+        note=(
+            "Narrower pieces get a warning, never a refusal. Granite counts "
+            "as dense only when the slab says dense: true. A stone that is "
+            "not known uses the strictest list. A narrow piece longer than "
+            "the list goes: likely to break."
+        ),
     )
-    long_piece_length_mm: OptionalLengthRule = OptionalLengthRule(
-        value=1000.0, kind="prefer", status="unconfirmed",
-        note="Placeholder. Pieces longer than this get the narrow-piece check.",
+    min_piece_width_by_material_mm: MaterialLengthRule = MaterialLengthRule(
+        value={name: None for name in MATERIALS},
+        kind="prefer", status="unconfirmed",
+        note=(
+            "Optional extra minimum per material, whatever the length. "
+            "Replaced by min_piece_width_by_length_mm; normally not set."
+        ),
     )
     long_piece_margin_mm: OptionalLengthRule = OptionalLengthRule(
         value=50.0, kind="prefer", status="unconfirmed",
         note=(
-            "Placeholder. A long piece within this distance of its minimum "
-            "width gets a warning, because long narrow pieces break."
+            "What counts as narrow for a piece longer than the minimum-width "
+            "list goes: up to this much wider than the last minimum. The "
+            "factory gave no number for this."
         ),
     )
     company_offcut_min_mm: SizeRule = SizeRule(
@@ -227,6 +301,14 @@ class CuttingRules(BaseModel):
         return self.run_out_mm.kind == "never_break" and self.run_out_mm.value > 0
 
     @property
+    def cut_normal(self) -> float:
+        return float(self.cut_length_normal_mm.value)
+
+    @property
+    def cut_max(self) -> float:
+        return float(self.cut_length_max_mm.value)
+
+    @property
     def tolerance(self) -> float:
         return float(self.cutting_tolerance_mm.value)
 
@@ -246,6 +328,10 @@ class CuttingRules(BaseModel):
     def _consistent(self) -> "CuttingRules":
         if self.blade_width_mm.value <= 0:
             raise ValueError("blade_width_mm must be greater than 0")
+        if not 0 < self.cut_length_normal_mm.value <= self.cut_length_max_mm.value:
+            raise ValueError(
+                "cut_length_normal_mm must be above 0 and not over cut_length_max_mm"
+            )
         return self
 
     # -- reporting ----------------------------------------------------------
@@ -270,6 +356,11 @@ class CuttingRules(BaseModel):
                     for material in MATERIALS
                     if rule.value.get(material) is None
                 )
+            elif isinstance(rule, WidthByLengthRule):
+                out.extend(
+                    f"{name}.{stone}" for stone in WIDTH_CLASSES
+                    if not rule.value.get(stone)
+                )
         return out
 
     # -- overrides ----------------------------------------------------------
@@ -287,6 +378,8 @@ class CuttingRules(BaseModel):
             return self
         data = self.model_dump()
         for name, raw in overrides.items():
+            if name in RETIRED_RULES:
+                continue
             if name not in data:
                 raise ValueError(
                     f"unknown cutting rule {name!r}; known rules: "
@@ -308,15 +401,22 @@ class CuttingRules(BaseModel):
                     merged["status"] = "unconfirmed"
             if isinstance(merged["value"], dict) and isinstance(current["value"], dict):
                 merged["value"] = {**current["value"], **merged["value"]}
+            if (name == "blade_width_mm" and not (isinstance(raw, dict) and "status" in raw)
+                    and merged["value"] in FACTORY_BLADES_MM):
+                merged["status"] = "confirmed"
             data[name] = merged
         return CuttingRules.model_validate(data)
+
+
+def _plain(v: Any) -> Any:
+    return [_plain(x) for x in v] if isinstance(v, (list, tuple)) else v
 
 
 def _differs(a: Any, b: Any) -> bool:
     if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
         return [float(v) for v in a] != [float(v) for v in b]
     if isinstance(a, dict) and isinstance(b, dict):
-        return any(b.get(k) != v for k, v in a.items())
+        return any(_plain(b.get(k)) != _plain(v) for k, v in a.items())
     return a != b
 
 

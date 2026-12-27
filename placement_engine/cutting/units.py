@@ -246,6 +246,7 @@ def slab_to_mm(slab: SlabIn, edge_trim_mm: float = 0.0) -> tuple[SlabSpec, list[
         thickness_mm=cm_to_mm(slab.thickness_cm) if slab.thickness_cm else None,
         ownership=slab.ownership,
         material=slab.material,
+        dense=slab.dense,
         finish=slab.finish,
         defects=tuple(defects),
         status=slab.status,

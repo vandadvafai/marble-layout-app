@@ -762,6 +762,32 @@ def test_benchmark_runner(tmp_path):
     assert "18 (photo not found)" in text
 
 
+def test_a_photo_marked_not_reliable_is_reported_and_never_counted(tmp_path):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    data = photo_bytes(blue=[(1200, 1000)])
+    for name in "abc":
+        (photos / f"made-up-{name}.png").write_bytes(data)
+    size = {"length_cm": 150, "width_cm": 120, "mm_per_px": 1.0,
+            "blue_stickers": [[1200, 1000]],
+            "designer_rectangle": {"x": 500, "y": 300, "width": 1500, "height": 1200}}
+    bench = tmp_path / "bench.json"
+    bench.write_text(json.dumps([
+        {"slab": 15, "file": "made-up-a.png", **size, "photo_reliable": False},
+        {"slab": 16, "file": "made-up-b.png", **size},
+        {"slab": 17, "file": "made-up-c.png", **size},
+    ]), encoding="utf-8")
+    assert [s.photo_reliable for s in load_benchmark(bench)] == [False, True, True]
+    report = run_benchmark(photos, bench, not_reliable=["16"])
+    lines = report.lines()
+    for number in ("15", "16"):
+        said = [line for line in lines if line.startswith(f"slab {number}:")]
+        assert len(said) == 1 and "photo not reliable" in said[0]
+    assert not any("ready for designer" in line and "15" in line for line in lines)
+    with pytest.raises(ValueError):
+        run_benchmark(photos, bench, not_reliable=["99"])
+
+
 def test_overlays_are_never_written_into_the_repository(tmp_path):
     repo = Path(__file__).resolve().parents[1]
     with pytest.raises(ValueError):

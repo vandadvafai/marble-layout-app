@@ -225,7 +225,10 @@ python scripts/run_slab_photo_benchmark.py --photos <folder> \
 
 It prints the photos that are the same file, the overlap with the designer's
 rectangles, the blue stickers found, and the slabs that need approval or an
-inspection, and writes one overlay picture per slab. The tests that need real
+inspection, and writes one overlay picture per slab. A slab whose photo is known
+to be the wrong one is marked `"photo_reliable": false` in the benchmark file,
+or named with `--not-reliable 15 16`: it is reported as "photo not reliable" and
+left out of every count. The tests that need real
 photos read `SLAB_PHOTO_DIR` and `SLAB_PHOTO_BENCHMARK` from the environment
 and are skipped without them.
 

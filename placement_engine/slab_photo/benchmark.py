@@ -16,6 +16,7 @@ Each slab may carry (several spellings are accepted, see ``_first``):
     mm_per_px       the scale, when it is not in the file's DPI tag
     designer_rectangle      {x, y, width, height} or [x, y, width, height]
     blue_stickers           [[x, y], ...] or [{x, y}, ...]
+    photo_reliable          false when the file is known not to show this slab
 
 Positions are in mm from the photo's top-left corner unless ``units`` is
 "px" (on the slab or on the whole file), in which case they are pixels.
@@ -27,7 +28,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from shapely.geometry import Polygon
 
@@ -51,6 +52,7 @@ class BenchmarkSlab:
     designer_rectangle: Optional[tuple[float, float, float, float]] = None
     blue_stickers: Optional[list[tuple[float, float]]] = None
     units: str = "mm"
+    photo_reliable: bool = True
 
 
 @dataclass
@@ -69,6 +71,7 @@ class SlabResult:
     # belong to (None = not a corner sticker).
     stickers_missed: list[tuple[float, float, Optional[str]]] = field(default_factory=list)
     overlay: Optional[str] = None
+    photo_reliable: bool = True                  # false: reported, never counted
 
 
 @dataclass
@@ -79,8 +82,12 @@ class BenchmarkReport:
     def lines(self) -> list[str]:
         """The report in plain words."""
         out: list[str] = []
-        done = [s for s in self.slabs if s.result is not None]
-        out.append(f"{len(self.slabs)} photo(s), {len(done)} analysed.")
+        analysed = [s for s in self.slabs if s.result is not None]
+        done = [s for s in analysed if s.photo_reliable]
+        out.append(f"{len(self.slabs)} photo(s), {len(analysed)} analysed.")
+        for s in self.slabs:
+            if not s.photo_reliable:
+                out.append(f"slab {s.number}: photo not reliable (left out of the counts below)")
         for group in self.duplicate_groups:
             out.append("same file: " + " = ".join(group))
         compared = [s for s in done if s.overlap]
@@ -113,7 +120,7 @@ class BenchmarkReport:
                      if s.result.status == status and not s.same_file_as]
             out.append(f"{words}: {', '.join(names) if names else 'none'}")
         bad = [f"{s.number} ({s.error or s.result.reason})" for s in self.slabs
-               if s.result is None or s.result.status is None]
+               if s.photo_reliable and (s.result is None or s.result.status is None)]
         out.append("no rectangle: " + (", ".join(bad) if bad else "none"))
         if done:
             out.append(f"slowest photo: {max(s.seconds for s in done):.1f} s")
@@ -186,6 +193,7 @@ def load_benchmark(path: Path) -> list[BenchmarkSlab]:
             blue_stickers=_points(_first(
                 entry, "blue_stickers", "blue_stickers_mm", "blue_stickers_px", "stickers")),
             units=str(entry.get("units", units)).lower(),
+            photo_reliable=entry.get("photo_reliable") is not False,
         ))
     return slabs
 
@@ -207,12 +215,17 @@ def run_benchmark(
     default_size_cm: Optional[tuple[float, float]] = None,
     defect_policy: str = "avoid",
     match_mm: float = 30.0,
+    not_reliable: Sequence[str] = (),
 ) -> BenchmarkReport:
     """Analyse every photo of ``photo_dir`` (or every slab of the benchmark
     file) and compare with the benchmark where it has something to compare.
 
     ``size_from_name`` is a regular expression with groups ``length`` and
     ``width`` (cm) for folders whose file names carry the stock size.
+
+    ``not_reliable`` names slabs whose photo is known to be the wrong one:
+    they are analysed and reported as "photo not reliable", and left out
+    of every count. A number that matches no slab is refused.
     """
     photo_dir = Path(photo_dir)
     if out_dir is not None:
@@ -228,6 +241,11 @@ def run_benchmark(
     else:
         slabs = [BenchmarkSlab(number=p.stem, file=p.name) for p in photos]
 
+    wrong = {str(n) for n in not_reliable}
+    unknown = wrong - {s.number for s in slabs}
+    if unknown:
+        raise ValueError("not in the benchmark: slab " + ", ".join(sorted(unknown)))
+
     report = BenchmarkReport()
     groups = find_duplicates(photo_dir)
     same_as: dict[Path, Path] = {}
@@ -242,7 +260,10 @@ def run_benchmark(
         path = None
         if slab.file:
             path = by_name.get(Path(slab.file).name) or by_stem.get(Path(slab.file).stem)
-        row = SlabResult(number=slab.number, file=slab.file or "")
+        row = SlabResult(
+            number=slab.number, file=slab.file or "",
+            photo_reliable=slab.photo_reliable and slab.number not in wrong,
+        )
         report.slabs.append(row)
         if path is None:
             row.error = "photo not found"

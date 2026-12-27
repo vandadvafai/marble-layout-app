@@ -36,12 +36,17 @@ def main(argv=None) -> int:
     parser.add_argument("--size", nargs=2, type=float, metavar=("LENGTH_CM", "WIDTH_CM"))
     parser.add_argument("--size-from-name")
     parser.add_argument("--defect-policy", default="avoid", choices=("avoid", "allow_and_flag"))
+    parser.add_argument(
+        "--not-reliable", nargs="+", default=[], metavar="SLAB",
+        help="slabs whose photo is known to be the wrong one: reported as "
+             "'photo not reliable' and left out of the counts",
+    )
     args = parser.parse_args(argv)
     try:
         report = run_benchmark(
             args.photos, args.benchmark, args.out, size_from_name=args.size_from_name,
             default_size_cm=tuple(args.size) if args.size else None,
-            defect_policy=args.defect_policy,
+            defect_policy=args.defect_policy, not_reliable=args.not_reliable,
         )
     except (ValueError, OSError) as exc:
         print(exc)

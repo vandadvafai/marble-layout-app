@@ -4,8 +4,12 @@ operator, and a PNG preview per slab.
 The DXF keeps the factory's existing layer names for the existing kinds
 of content (``SLAB_BOUNDARY``, ``SLAB_USABLE_AREA``, ``CUT_PIECES``,
 ``DIMENSIONS``, ``LABELS``). Content the old export never had goes on
-its own layers (``CUT_LINES``, ``DEFECTS``, ``OFFCUTS``) so it can be
-switched off without touching the piece contours.
+its own layers (``CUT_LINES``, ``DEFECTS``, ``OFFCUTS``, ``LIFTING``,
+``STONE_MOVES``) so it can be switched off without touching the piece
+contours.
+
+Every cut carries its number in a circle. The order is a suggestion; a
+STOP is not, so stops are written out in words next to the slab.
 """
 
 from __future__ import annotations
@@ -31,6 +35,8 @@ LAYERS: dict[str, dict] = {
     "OFFCUTS":          {"color": 3},
     "STONE_OUTLINE":    {"color": 9},
     "DRAFT":            {"color": 1},
+    "LIFTING":          {"color": 30},
+    "STONE_MOVES":      {"color": 200},
 }
 
 DRAFT_WORD = "DRAFT"
@@ -45,6 +51,87 @@ TABLE_COLUMNS = (
 
 def _text_height(slab: SlabPlan) -> float:
     return max(20.0, min(max(slab.length_mm, slab.width_mm) / 60.0, 200.0))
+
+
+ORDER_NOTE = (
+    "Cut order is a suggestion: change it or skip a line if needed. "
+    "Never cut past a STOP before the piece is lifted."
+)
+ORDER_NOTE_NO_STOPS = (
+    "Cut order is a suggestion: change it or skip a line if needed."
+)
+
+
+def _number_spots(slab: SlabPlan, radius: float) -> dict[int, tuple[float, float]]:
+    """Where each cut's number goes: on its line, near the start, clear
+    of the other numbers, the piece names and the stone moves."""
+    names = [
+        (p.x_mm + p.length_mm / 2, p.y_mm + p.width_mm / 2) for p in slab.pieces
+    ]
+    moves = [at for _order, _n, at in _move_points(slab)]
+    spots: dict[int, tuple[float, float]] = {}
+    for c in slab.cuts:
+        (x1, y1), (x2, y2) = c.start_mm, c.end_mm
+        best = None
+        for share in (0.06, 0.14, 0.24, 0.34, 0.44, 0.56, 0.66, 0.76, 0.86, 0.94):
+            x, y = x1 + (x2 - x1) * share, y1 + (y2 - y1) * share
+            room = min(
+                [((x - a) ** 2 + (y - b) ** 2) ** 0.5 for a, b in spots.values()]
+                + [((x - a) ** 2 + (y - b) ** 2) ** 0.5 / 1.5 for a, b in names]
+                + [((x - a) ** 2 + (y - b) ** 2) ** 0.5 / 2.5 for a, b in moves],
+                default=1e9,
+            )
+            if room >= 2.3 * radius:
+                best = (room, x, y)
+                break
+            if best is None or room > best[0]:
+                best = (room, x, y)
+        spots[c.order] = (best[1], best[2])
+    return spots
+
+
+def _move_points(slab: SlabPlan) -> list[tuple[int, int, tuple[float, float]]]:
+    """``(cut, move number on that cut, point)`` for every stone move."""
+    return [
+        (c.order, n, tuple(part.end_mm))
+        for c in slab.cuts for n, part in enumerate(c.parts[:-1], start=1)
+    ]
+
+
+def _lift_marks(slab: SlabPlan) -> dict[str, tuple[int, str, int]]:
+    """Piece -> ``(stop, action, after which cut)``; the first stop that
+    touches it."""
+    out: dict[str, tuple[int, str, int]] = {}
+    for step in slab.lifting_steps:
+        for name in step.pieces:
+            out.setdefault(name, (step.stop, step.action, step.after_cut))
+    return out
+
+
+def work_lines(slab: SlabPlan) -> list[tuple[str, str]]:
+    """The work on one slab in words, in order: ``(kind, line)`` with the
+    kinds cut, stop, part and move."""
+    lines: list[tuple[str, str]] = []
+    for c in slab.cuts:
+        real = c.length_mm if c.machine_length_mm is None else c.machine_length_mm
+        text = f"{c.order}. {'across' if c.orientation == 'horizontal' else 'up'} {real:.0f} mm"
+        if c.near_machine_limit:
+            text += "  NEAR MACHINE LIMIT"
+        lines.append(("cut", text))
+        for n, part in enumerate(c.parts, start=1):
+            lines.append(("part", f"    part {n}: {part.length_mm:.0f} mm"))
+            if n < len(c.parts):
+                lines.append(("move", "    MOVE STONE HERE, then go on"))
+        for step in slab.lifting_steps:
+            if step.after_cut != c.order:
+                continue
+            names = ", ".join(step.pieces) or "(waste only)"
+            if step.action == "move_part":
+                lines.append(("stop", f"STOP {step.stop}: MOVE PART ASIDE with {names}"))
+                lines.append(("stop", "    (not finished: cut it there)"))
+            else:
+                lines.append(("stop", f"STOP {step.stop}: LIFT {names}"))
+    return lines
 
 
 def _status_words(draft: bool) -> str:
@@ -97,6 +184,8 @@ def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules, *, draft: bool = True) -
         f"waste {slab.waste_pct:g}% · blade {rules.blade:g} mm"
         + (f" · status {slab.status}" if slab.status else "")
         + (f" · group {slab.slab_group}" if slab.slab_group else "")
+        + (f" · {slab.lifting_stops} STOP(S) FOR LIFTING" if slab.lifting_stops else "")
+        + (f" · {slab.stone_moves} STONE MOVE(S)" if slab.stone_moves else "")
         + (f" · {slab.run_out_clashes} run-out clash(es)" if slab.run_out_clashes else "")
         + (" · SIZE NOT CONFIRMED" if slab.needs_approval else "")
         + f" · {_status_words(draft)}",
@@ -164,13 +253,63 @@ def slab_dxf_bytes(slab: SlabPlan, rules: CuttingRules, *, draft: bool = True) -
             dxfattribs={"layer": "DIMENSIONS"},
         ).set_placement((cx, cy - min(th, max(small / 4, 8.0))), align=middle)
 
+    radius = th * 0.42
+    spots = _number_spots(slab, radius)
     for c in slab.cuts:
         msp.add_line(
             tuple(c.start_mm), tuple(c.end_mm), dxfattribs={"layer": "CUT_LINES"},
         )
+        at = spots[c.order]
+        msp.add_circle(at, radius, dxfattribs={"layer": "CUT_LINES"})
         msp.add_text(
-            str(c.order), height=th * 0.35, dxfattribs={"layer": "CUT_LINES"},
-        ).set_placement(tuple(c.start_mm), align=left)
+            str(c.order), height=th * 0.42, dxfattribs={"layer": "CUT_LINES"},
+        ).set_placement(at, align=middle)
+        if c.near_machine_limit:
+            msp.add_text(
+                "near machine limit", height=th * 0.35,
+                dxfattribs={"layer": "STONE_MOVES"},
+            ).set_placement((at[0] + radius * 1.4, at[1] + radius * 0.3), align=left)
+
+    for order, _n, (x, y) in _move_points(slab):
+        msp.add_circle((x, y), radius * 0.7, dxfattribs={"layer": "STONE_MOVES"})
+        msp.add_text(
+            f"move stone here (cut {order})", height=th * 0.4,
+            dxfattribs={"layer": "STONE_MOVES"},
+        ).set_placement((x + radius, y + radius * 0.6), align=left)
+
+    marks = _lift_marks(slab)
+    for p in slab.pieces:
+        mark = marks.get(f"{p.code}#{p.instance}")
+        if mark is None:
+            continue
+        stop, action, after = mark
+        inset = min(th * 0.4, min(p.length_mm, p.width_mm) / 8)
+        rect(p.x_mm + inset, p.y_mm + inset, p.length_mm - 2 * inset,
+             p.width_mm - 2 * inset, "LIFTING", linetype="DASHED")
+        msp.add_text(
+            f"STOP {stop}: {'LIFT' if action == 'lift_piece' else 'MOVE PART ASIDE'} "
+            f"after cut {after}",
+            height=min(th * 0.6, max(min(p.length_mm, p.width_mm) / 7, 8.0)),
+            dxfattribs={"layer": "LIFTING"},
+        ).set_placement(
+            (p.x_mm + p.length_mm / 2, p.y_mm + p.width_mm / 2
+             + min(th, max(min(p.length_mm, p.width_mm) / 4, 8.0)) * 1.3), align=middle)
+
+    # The work in words, below the slab.
+    x0, y0 = 0.0, -th * 1.5
+    if slab.stone_outline_mm:
+        y0 += min(0.0, min(pt[1] for pt in slab.stone_outline_mm))
+    msp.add_text(
+        ORDER_NOTE if slab.lifting_steps else ORDER_NOTE_NO_STOPS,
+        height=th * 0.5, dxfattribs={"layer": "LABELS"},
+    ).set_placement((x0, y0), align=left)
+    for n, (kind, text) in enumerate(work_lines(slab), start=1):
+        msp.add_text(
+            text, height=th * 0.5,
+            dxfattribs={"layer": {
+                "stop": "LIFTING", "move": "STONE_MOVES",
+            }.get(kind, "CUT_LINES")},
+        ).set_placement((x0, y0 - n * th * 0.85), align=left)
 
     sink = io.StringIO()
     doc.write(sink)
@@ -243,7 +382,13 @@ def slab_png_bytes(
     aspect = width / length if length else 1.0
     fig_w = 11.0
     fig_h = max(3.5, min(11.0, fig_w * aspect)) + 1.3
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
+    work = work_lines(slab)
+    fig_h = max(fig_h, 0.175 * len(work) + 1.6)
+    fig, (ax, side) = plt.subplots(
+        1, 2, figsize=(fig_w + 3.2, fig_h), gridspec_kw={"width_ratios": [fig_w, 3.2]},
+    )
+    fig.subplots_adjust(wspace=0.03)
+    marks = _lift_marks(slab)
     ax.set_aspect("equal")
 
     xs, ys = [0.0, length], [0.0, width]
@@ -287,9 +432,11 @@ def slab_png_bytes(
                 facecolor="#bcd0ee", edgecolor="#1f3f77", linewidth=1.1, zorder=4,
             ))
         else:
+            mark = marks.get(f"{p.code}#{p.instance}")
             ax.add_patch(mpatches.Rectangle(
                 (p.x_mm, p.y_mm), p.length_mm, p.width_mm,
-                facecolor="#f3c9a5" if p.needs_approval else "#bcd0ee",
+                facecolor="#ffe08a" if mark else
+                "#f3c9a5" if p.needs_approval else "#bcd0ee",
                 edgecolor="#1f3f77", linewidth=1.1, zorder=4,
             ))
         small = min(p.length_mm, p.width_mm)
@@ -298,6 +445,14 @@ def slab_png_bytes(
             label += " R90"
         if p.flags:
             label += "\n" + ", ".join(p.flags)
+        mark = marks.get(f"{p.code}#{p.instance}")
+        if mark:
+            what = "LIFT" if mark[1] == "lift_piece" else "MOVE PART ASIDE"
+            if small < 0.05 * max(length, width):       # a strip: two lines only
+                label = (f"STOP {mark[0]}: {what} after cut {mark[2]}\n"
+                         + label.replace("\n", "  "))
+            else:
+                label = f"STOP {mark[0]}: {what}\nafter cut {mark[2]}\n" + label
         ax.text(
             p.x_mm + p.length_mm / 2, p.y_mm + p.width_mm / 2, label,
             ha="center", va="center", zorder=6, color="#10213f",
@@ -338,6 +493,7 @@ def slab_png_bytes(
             f"{d.action}: {d.type or d.id}", ha="center", va="bottom",
             fontsize=6, color="#7a1810" if avoid else "#7a4800", zorder=6,
         )
+    spots = _number_spots(slab, 0.016 * max(length, width))
     for c in slab.cuts:
         (x1, y1), (x2, y2) = c.start_mm, c.end_mm
         whole = c.edge_to_edge or c.through_part
@@ -346,8 +502,54 @@ def slab_png_bytes(
             linewidth=1.3 if whole else 0.9,
             linestyle="-" if whole else (0, (5, 2)), zorder=7,
         )
-        ax.text(x1, y1, str(c.order), fontsize=5, color="#c62828",
-                ha="left", va="bottom", zorder=8)
+        x, y = spots[c.order]
+        ax.text(
+            x, y, str(c.order), fontsize=8, fontweight="bold", color="white",
+            ha="center", va="center", zorder=11,
+            bbox={"boxstyle": "circle,pad=0.22", "facecolor": "#c62828",
+                  "edgecolor": "white", "linewidth": 0.8},
+        )
+        if c.near_machine_limit:
+            ax.annotate(
+                "near machine limit", (x, y), xytext=(12, 5),
+                textcoords="offset points", fontsize=6.5, color="#5b2a86", zorder=11,
+            )
+    for order, _n, (x, y) in _move_points(slab):
+        ax.plot([x], [y], marker="D", markersize=8, color="#5b2a86",
+                markeredgecolor="white", zorder=11)
+        ax.annotate(
+            f"move stone here (cut {order})", (x, y), xytext=(0, 9),
+            textcoords="offset points", ha="center", fontsize=7.5,
+            fontweight="bold", color="#5b2a86", zorder=12,
+            bbox={"boxstyle": "round,pad=0.15", "facecolor": "white",
+                  "edgecolor": "#5b2a86", "linewidth": 0.6},
+        )
+
+    # The work in words.
+    side.axis("off")
+    side.set_xlim(0, 1)
+    row = 0.175 / fig_h * 1.25
+    note = (
+        "Order is a suggestion: change it\nor skip a line if needed."
+        + ("\nNever cut past a STOP before\nthe piece is lifted."
+           if slab.lifting_steps else "")
+    )
+    side.text(0.02, 1.0, "CUTTING ORDER", fontsize=9.5, fontweight="bold",
+              va="top", transform=side.transAxes)
+    side.text(0.02, 1.0 - 1.4 * row, note, fontsize=6.8, va="top", color="#505050",
+              transform=side.transAxes)
+    top = 1.0 - (3.6 + (2.0 if slab.lifting_steps else 0.0)) * row
+    row = min(row, top / max(len(work), 1))
+    colours = {"stop": "#8a5a00", "move": "#5b2a86"}
+    for n, (kind, text) in enumerate(work):
+        loud = kind in colours
+        side.text(
+            0.02, top - n * row, text, fontsize=7.6, va="top",
+            fontweight="bold" if loud else "normal",
+            color=colours.get(kind, "#202020"), transform=side.transAxes, wrap=False,
+            bbox={"boxstyle": "round,pad=0.12", "facecolor": "#ffe08a",
+                  "edgecolor": "none"} if kind == "stop" else None,
+        )
 
     pad = 0.03 * max(length, width)
     ax.set_xlim(min(xs) - pad, max(xs) + pad)
@@ -363,6 +565,7 @@ def slab_png_bytes(
         f"{len(slab.cuts)} cuts ({slab.shared_cuts} shared, "
         f"{slab.cuts_stopping_inside} stop inside the slab; dashed)   "
         f"blade {rules.blade:g} mm\n"
+        f"stops for lifting {slab.lifting_stops}   stone moves {slab.stone_moves}   "
         f"run-out clashes {slab.run_out_clashes}   "
         f"pieces outside the usable area {slab.pieces_outside_usable}"
         + (f"   status {slab.status}" if slab.status else "")

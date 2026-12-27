@@ -44,12 +44,13 @@ def vcut(order, band_lo, y1, y2, slab_width=2000.0, blade=BLADE, shared=False,
 
 
 def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
-              trim=0.0) -> PlanOption:
+              trim=0.0, lifting=()) -> PlanOption:
     """Build a plan by hand: ``placed`` is ``[(PieceSpec, x, y, rot)]``.
     Figures are filled in honestly so only the geometry is under test:
     ``clashes`` is the number of run-out clashes the test expects, and
     ``outside`` maps a piece key to ``(mm past the usable area, needs
-    approval)`` for pieces the test puts outside on purpose."""
+    approval)`` for pieces the test puts outside on purpose. ``lifting``
+    lists the stops."""
     outside = dict(outside)
     pieces = []
     used = 0.0
@@ -70,6 +71,7 @@ def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
                                   outside_usable_mm=out_mm, needs_approval=needs))
         used += p.length_mm * p.width_mm
     area = spec.length_mm * spec.width_mm
+    lifts = len({st.after_cut for st in lifting})
     shared = sum(1 for c in cuts if c.shared)
     stops = sum(1 for c in cuts if c.stops_inside_slab)
     n_out = sum(1 for p in pieces if p.outside_usable_mm > 0)
@@ -83,15 +85,18 @@ def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
                   usable_area_m2=usable / 1e6,
                   waste_pct=100 * (1 - used / area), shared_cuts=shared,
                   cuts_stopping_inside=stops, run_out_clashes=clashes,
-                  pieces_outside_usable=n_out)
+                  pieces_outside_usable=n_out,
+                  lifting_steps=list(lifting), lifting_stops=lifts)
     return PlanOption(
         objective="least_waste", slabs=[sp], unplaced=list(unplaced),
-        stays_inside_usable=n_out == 0,
+        stays_inside_usable=n_out == 0, lifting=lifts > 0,
         needs_approval=n_app > 0 or not spec.size_confirmed,
         figures=OptionFigures(pieces_placed=len(pieces), pieces_not_placed=len(unplaced),
                               slabs_used=1, cuts=len(cuts), shared_cuts=shared,
                               cuts_stopping_inside=stops, run_out_clashes=clashes,
-                              pieces_outside_usable=n_out,
+                              pieces_outside_usable=n_out, lifting_stops=lifts,
+                              parts_moved_aside=sum(
+                                  st.action == "move_part" for st in lifting),
                               pieces_needing_approval=n_app,
                               slabs_needing_approval=0 if spec.size_confirmed else 1),
     )

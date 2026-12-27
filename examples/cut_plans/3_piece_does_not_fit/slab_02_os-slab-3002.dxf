@@ -493,7 +493,7 @@ $SKPOLY
   9
 $TDCREATE
  40
-2461401.8563541668
+2461402.5237037037
   9
 $TDUCREATE
  40
@@ -501,7 +501,7 @@ $TDUCREATE
   9
 $TDUPDATE
  40
-2461401.8563541668
+2461402.5237037037
   9
 $TDUUPDATE
  40
@@ -553,7 +553,7 @@ $SPLINESEGS
   9
 $HANDSEED
   5
-A9
+B0
   9
 $SURFTAB1
  70
@@ -933,11 +933,11 @@ $PSTYLEMODE
   9
 $FINGERPRINTGUID
   2
-{71802610-0960-4F35-AA89-24A47F567F0F}
+{B7ACA2EB-E8C4-4A35-8B71-3CC4A99D9571}
   9
 $VERSIONGUID
   2
-{958B9446-59FC-4885-957A-4A28EF5BCAA2}
+{E045D719-0692-4425-B219-757F8837C23E}
   9
 $EXTNAMES
 290
@@ -2237,7 +2237,7 @@ LAYER
 100
 AcDbSymbolTable
  70
-12
+14
   0
 LAYER
   5
@@ -2520,6 +2520,54 @@ DRAFT
 0
  62
 1
+  6
+Continuous
+370
+-3
+390
+13
+347
+21
+  0
+LAYER
+  5
+94
+330
+1
+100
+AcDbSymbolTableRecord
+100
+AcDbLayerTableRecord
+  2
+LIFTING
+ 70
+0
+ 62
+30
+  6
+Continuous
+370
+-3
+390
+13
+347
+21
+  0
+LAYER
+  5
+95
+330
+1
+100
+AcDbSymbolTableRecord
+100
+AcDbLayerTableRecord
+  2
+STONE_MOVES
+ 70
+0
+ 62
+200
   6
 Continuous
 370
@@ -3329,7 +3377,7 @@ ACAD
   0
 APPID
   5
-A6
+AD
 330
 3
 100
@@ -3343,7 +3391,7 @@ HATCHBACKGROUNDCOLOR
   0
 APPID
   5
-A7
+AE
 330
 3
 100
@@ -5455,7 +5503,7 @@ ENTITIES
   0
 LWPOLYLINE
   5
-94
+96
 330
 17
 100
@@ -5487,7 +5535,7 @@ AcDbPolyline
   0
 LWPOLYLINE
   5
-95
+97
 330
 17
 100
@@ -5521,7 +5569,7 @@ AcDbPolyline
   0
 TEXT
   5
-96
+98
 330
 17
 100
@@ -5551,7 +5599,7 @@ AcDbText
   0
 TEXT
   5
-97
+99
 330
 17
 100
@@ -5581,7 +5629,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-98
+9A
 330
 17
 100
@@ -5613,7 +5661,7 @@ AcDbPolyline
   0
 TEXT
   5
-99
+9B
 330
 17
 100
@@ -5647,7 +5695,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9A
+9C
 330
 17
 100
@@ -5679,7 +5727,7 @@ AcDbPolyline
   0
 TEXT
   5
-9B
+9D
 330
 17
 100
@@ -5713,7 +5761,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9C
+9E
 330
 17
 100
@@ -5745,7 +5793,7 @@ AcDbPolyline
   0
 TEXT
   5
-9D
+9F
 330
 17
 100
@@ -5779,7 +5827,7 @@ AcDbText
   0
 TEXT
   5
-9E
+A0
 330
 17
 100
@@ -5813,7 +5861,7 @@ AcDbText
   0
 LWPOLYLINE
   5
-9F
+A1
 330
 17
 100
@@ -5845,7 +5893,7 @@ AcDbPolyline
   0
 TEXT
   5
-A0
+A2
 330
 17
 100
@@ -5879,7 +5927,7 @@ AcDbText
   0
 TEXT
   5
-A1
+A3
 330
 17
 100
@@ -5913,7 +5961,7 @@ AcDbText
   0
 LINE
   5
-A2
+A4
 330
 17
 100
@@ -5935,9 +5983,29 @@ AcDbLine
  31
 0.0
   0
+CIRCLE
+  5
+A5
+330
+17
+100
+AcDbEntity
+  8
+CUT_LINES
+100
+AcDbCircle
+ 10
+90.0
+ 20
+801.75
+ 30
+0.0
+ 40
+10.5
+  0
 TEXT
   5
-A3
+A6
 330
 17
 100
@@ -5947,27 +6015,31 @@ CUT_LINES
 100
 AcDbText
  10
-0.0
+90.0
  20
 801.75
  30
 0.0
  40
-8.75
+10.5
   1
 1
+ 72
+1
  11
-0.0
+90.0
  21
 801.75
  31
 0.0
 100
 AcDbText
+ 73
+2
   0
 LINE
   5
-A4
+A7
 330
 17
 100
@@ -5989,9 +6061,29 @@ AcDbLine
  31
 0.0
   0
+CIRCLE
+  5
+A8
+330
+17
+100
+AcDbEntity
+  8
+CUT_LINES
+100
+AcDbCircle
+ 10
+1401.75
+ 20
+48.0
+ 30
+0.0
+ 40
+10.5
+  0
 TEXT
   5
-A5
+A9
 330
 17
 100
@@ -6003,17 +6095,111 @@ AcDbText
  10
 1401.75
  20
-0.0
+48.0
  30
 0.0
  40
-8.75
+10.5
   1
 2
+ 72
+1
  11
 1401.75
  21
+48.0
+ 31
 0.0
+100
+AcDbText
+ 73
+2
+  0
+TEXT
+  5
+AA
+330
+17
+100
+AcDbEntity
+  8
+LABELS
+100
+AcDbText
+ 10
+0.0
+ 20
+-37.5
+ 30
+0.0
+ 40
+12.5
+  1
+Cut order is a suggestion: change it or skip a line if needed.
+ 11
+0.0
+ 21
+-37.5
+ 31
+0.0
+100
+AcDbText
+  0
+TEXT
+  5
+AB
+330
+17
+100
+AcDbEntity
+  8
+CUT_LINES
+100
+AcDbText
+ 10
+0.0
+ 20
+-58.75
+ 30
+0.0
+ 40
+12.5
+  1
+1. across 1500 mm
+ 11
+0.0
+ 21
+-58.75
+ 31
+0.0
+100
+AcDbText
+  0
+TEXT
+  5
+AC
+330
+17
+100
+AcDbEntity
+  8
+CUT_LINES
+100
+AcDbText
+ 10
+0.0
+ 20
+-80.0
+ 30
+0.0
+ 40
+12.5
+  1
+2. up 800 mm
+ 11
+0.0
+ 21
+-80.0
  31
 0.0
 100
@@ -7109,7 +7295,7 @@ CREATED_BY_EZDXF
   3
 WRITTEN_BY_EZDXF
 350
-A8
+AF
   0
 DICTIONARYVAR
   5
@@ -7121,7 +7307,7 @@ DictionaryVariables
 280
 0
   1
-1.4.3 @ 2026-12-26T17:03:09.356795+00:00
+1.4.3 @ 2026-12-27T09:04:08.560109+00:00
   0
 VISUALSTYLE
   5
@@ -13675,7 +13861,7 @@ strokes_ogs.tif
   0
 DICTIONARYVAR
   5
-A8
+AF
 330
 2D
 100
@@ -13683,7 +13869,7 @@ DictionaryVariables
 280
 0
   1
-1.4.3 @ 2026-12-26T17:03:09.358993+00:00
+1.4.3 @ 2026-12-27T09:04:08.562422+00:00
   0
 ENDSEC
   0

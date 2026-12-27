@@ -1,6 +1,6 @@
 {
   "contract_version": "3",
-  "engine_version": "0.1.41",
+  "engine_version": "0.1.45",
   "approved": false,
   "check": {
     "passed": true,
@@ -40,6 +40,8 @@
       "cuts_cover_pieces",
       "cuts_clear_of_pieces",
       "run_out_clear",
+      "lifting_steps",
+      "cut_length",
       "edge_to_edge_claims",
       "offcuts",
       "figures",
@@ -49,6 +51,8 @@
       "min_piece_side_mm",
       "max_cut_length_mm",
       "min_piece_width_by_material_mm.marble",
+      "min_piece_width_by_material_mm.granite",
+      "min_piece_width_by_material_mm.quartzite",
       "min_piece_width_by_material_mm.other",
       "max_outside_usable_mm",
       "manufacturability of non-rectangular outlines (inside corners, curves)",
@@ -67,6 +71,8 @@
     "stays_inside_usable": false,
     "needs_approval": true,
     "approval_reason": "",
+    "lifting": false,
+    "lifting_reason": "",
     "figures": {
       "pieces_placed": 10,
       "pieces_not_placed": 0,
@@ -85,7 +91,12 @@
       "usable_area_used_pct": 67.0,
       "pieces_outside_usable": 2,
       "pieces_needing_approval": 0,
-      "slabs_needing_approval": 1
+      "slabs_needing_approval": 1,
+      "lifting_stops": 0,
+      "parts_moved_aside": 0,
+      "stone_moves": 0,
+      "cuts_near_machine_limit": 0,
+      "cuts_over_machine_limit": 0
     },
     "slabs": [
       {
@@ -95,6 +106,7 @@
         "width_mm": 2000.0,
         "ownership": "company",
         "material": "marble",
+        "dense": null,
         "status": "ok_to_cut",
         "slab_group": null,
         "plus_mark": false,
@@ -261,7 +273,11 @@
               "W-51#4",
               "W-51#5",
               "W-51#6"
-            ]
+            ],
+            "machine_length_mm": 3000.0,
+            "near_machine_limit": false,
+            "parts": [],
+            "stone_moves": 0
           },
           {
             "order": 2,
@@ -284,7 +300,11 @@
               "W-51#4",
               "W-51#5",
               "W-51#6"
-            ]
+            ],
+            "machine_length_mm": 3000.0,
+            "near_machine_limit": false,
+            "parts": [],
+            "stone_moves": 0
           },
           {
             "order": 3,
@@ -308,7 +328,11 @@
               "W-51#2",
               "W-51#4",
               "W-51#5"
-            ]
+            ],
+            "machine_length_mm": 2000.0,
+            "near_machine_limit": false,
+            "parts": [],
+            "stone_moves": 0
           },
           {
             "order": 4,
@@ -332,9 +356,16 @@
               "W-51#3",
               "W-51#5",
               "W-51#6"
-            ]
+            ],
+            "machine_length_mm": 2000.0,
+            "near_machine_limit": false,
+            "parts": [],
+            "stone_moves": 0
           }
         ],
+        "lifting_steps": [],
+        "lifting_stops": 0,
+        "stone_moves": 0,
         "offcuts": [
           {
             "x_mm": 0.0,
@@ -383,6 +414,7 @@
         "width_mm": 2000.0,
         "ownership": "company",
         "material": "marble",
+        "dense": null,
         "status": "ok_to_cut",
         "slab_group": null,
         "plus_mark": false,
@@ -497,7 +529,11 @@
               "N-52#2",
               "N-52#3",
               "N-52#4"
-            ]
+            ],
+            "machine_length_mm": 3000.0,
+            "near_machine_limit": false,
+            "parts": [],
+            "stone_moves": 0
           },
           {
             "order": 2,
@@ -519,7 +555,11 @@
             "serves": [
               "N-52#3",
               "N-52#4"
-            ]
+            ],
+            "machine_length_mm": 3000.0,
+            "near_machine_limit": false,
+            "parts": [],
+            "stone_moves": 0
           },
           {
             "order": 3,
@@ -543,7 +583,11 @@
               "N-52#2",
               "N-52#3",
               "N-52#4"
-            ]
+            ],
+            "machine_length_mm": 2000.0,
+            "near_machine_limit": false,
+            "parts": [],
+            "stone_moves": 0
           },
           {
             "order": 4,
@@ -565,9 +609,16 @@
             "serves": [
               "N-52#2",
               "N-52#4"
-            ]
+            ],
+            "machine_length_mm": 2000.0,
+            "near_machine_limit": false,
+            "parts": [],
+            "stone_moves": 0
           }
         ],
+        "lifting_steps": [],
+        "lifting_stops": 0,
+        "stone_moves": 0,
         "offcuts": [
           {
             "x_mm": 0.0,
@@ -669,6 +720,8 @@
         "cuts_cover_pieces",
         "cuts_clear_of_pieces",
         "run_out_clear",
+        "lifting_steps",
+        "cut_length",
         "edge_to_edge_claims",
         "offcuts",
         "figures",
@@ -678,6 +731,8 @@
         "min_piece_side_mm",
         "max_cut_length_mm",
         "min_piece_width_by_material_mm.marble",
+        "min_piece_width_by_material_mm.granite",
+        "min_piece_width_by_material_mm.quartzite",
         "min_piece_width_by_material_mm.other",
         "max_outside_usable_mm",
         "manufacturability of non-rectangular outlines (inside corners, curves)",
@@ -761,21 +816,21 @@
       "unit": "mm",
       "kind": "never_break",
       "status": "confirmed",
-      "note": "Pieces that share one straight cut line are separated by the blade only. Factory range 3.25-3.5 mm. No gap at the slab edge.",
+      "note": "Pieces that share one straight cut line are separated by the blade only. The factory's blades are 3.0 and 3.2 mm; 3.5 mm is the default. Choose per job. No gap at the slab edge.",
       "value": 3.5
     },
     "run_out_mm": {
       "unit": "mm",
-      "kind": "prefer",
-      "status": "unconfirmed",
-      "note": "The blade runs this far past the end of a cut. That strip, one blade wide, should not touch any piece. It may cross waste, a cut line or the slab edge. A WARNING (clashes are counted per slab) until it is confirmed at the machine; set kind to never_break to make it a hard rule again.",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The blade runs this far past the end of a cut, in the blade's direction. That strip, one blade wide, must not enter another piece. Running into waste, along an earlier cut or past the slab edge is fine. Set kind to prefer to count clashes as warnings instead.",
       "value": 100.0
     },
     "pieces_can_be_moved_between_cuts": {
       "unit": "yes/no",
       "kind": "never_break",
-      "status": "unconfirmed",
-      "note": "False: pieces stay where they are until the whole slab is finished, so a cut that stops inside the slab needs its run-out clear. True: after a cut that runs right through a part, the two parts are moved apart and each is cut on its own; such a cut has no run-out problem.",
+      "status": "confirmed",
+      "note": "The factory can do this: the operator stops the blade, lifts a piece that is already cut free, and continues. False: only plans without lifting are offered. True: a plan with lifting is offered as well, when it places more pieces or saves a slab. Every stop is listed in lifting_steps. Off by default so that nobody receives a plan with stops without asking for it.",
       "value": false
     },
     "allow_rotation_90": {
@@ -796,8 +851,22 @@
       "unit": "mm",
       "kind": "never_break",
       "status": "unconfirmed",
-      "note": "",
+      "note": "Optional hard limit, normally not set. The saw's own limits are cut_length_normal_mm and cut_length_max_mm.",
       "value": null
+    },
+    "cut_length_normal_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Cuts up to this length are normal. Longer ones, up to cut_length_max_mm, are allowed and marked near_machine_limit. Measured to the real stone edge when the outline is known.",
+      "value": 3100.0
+    },
+    "cut_length_max_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The longest cut in one go. A longer line is cut in parts: cut the first part, move the stone, continue. Each move is counted.",
+      "value": 3200.0
     },
     "inside_corner_stop_mm": {
       "unit": "mm",
@@ -806,30 +875,71 @@
       "note": "The saw stops this far before a 90-degree inside corner; the rest is cut by hand.",
       "value": 70.0
     },
+    "min_piece_width_by_length_mm": {
+      "unit": "mm: [up to length, minimum width]",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Narrower pieces get a warning, never a refusal. Granite counts as dense only when the slab says dense: true. A stone that is not known uses the strictest list. A narrow piece longer than the list goes: likely to break.",
+      "value": {
+        "marble": [
+          [
+            1000.0,
+            50.0
+          ],
+          [
+            2000.0,
+            60.0
+          ],
+          [
+            3000.0,
+            70.0
+          ]
+        ],
+        "granite_dense": [
+          [
+            1000.0,
+            40.0
+          ],
+          [
+            2000.0,
+            50.0
+          ],
+          [
+            3000.0,
+            70.0
+          ]
+        ],
+        "granite_light": [
+          [
+            1500.0,
+            60.0
+          ]
+        ],
+        "quartzite": [
+          [
+            1500.0,
+            60.0
+          ]
+        ]
+      }
+    },
     "min_piece_width_by_material_mm": {
       "unit": "mm",
       "kind": "prefer",
       "status": "unconfirmed",
-      "note": "Narrower pieces get a warning. None = not set for that material.",
+      "note": "Optional extra minimum per material, whatever the length. Replaced by min_piece_width_by_length_mm; normally not set.",
       "value": {
         "marble": null,
-        "granite": 40.0,
-        "quartzite": 70.0,
+        "granite": null,
+        "quartzite": null,
         "other": null
       }
-    },
-    "long_piece_length_mm": {
-      "unit": "mm",
-      "kind": "prefer",
-      "status": "unconfirmed",
-      "note": "Placeholder. Pieces longer than this get the narrow-piece check.",
-      "value": 1000.0
     },
     "long_piece_margin_mm": {
       "unit": "mm",
       "kind": "prefer",
       "status": "unconfirmed",
-      "note": "Placeholder. A long piece within this distance of its minimum width gets a warning, because long narrow pieces break.",
+      "note": "What counts as narrow for a piece longer than the minimum-width list goes: up to this much wider than the last minimum. The factory gave no number for this.",
       "value": 50.0
     },
     "company_offcut_min_mm": {
@@ -879,14 +989,11 @@
     }
   },
   "unconfirmed_rules": [
-    "run_out_mm",
-    "pieces_can_be_moved_between_cuts",
     "allow_rotation_90",
     "min_piece_side_mm",
     "max_cut_length_mm",
     "inside_corner_stop_mm",
     "min_piece_width_by_material_mm",
-    "long_piece_length_mm",
     "long_piece_margin_mm",
     "min_offcut_listed_mm",
     "cutting_tolerance_mm",
@@ -897,6 +1004,8 @@
     "min_piece_side_mm",
     "max_cut_length_mm",
     "min_piece_width_by_material_mm.marble",
+    "min_piece_width_by_material_mm.granite",
+    "min_piece_width_by_material_mm.quartzite",
     "min_piece_width_by_material_mm.other",
     "max_outside_usable_mm"
   ],

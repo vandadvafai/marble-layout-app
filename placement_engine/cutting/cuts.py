@@ -25,6 +25,14 @@ Two ways of choosing how far each cut runs:
   earlier cut they meet (classic rip-then-crosscut). Keeps large
   offcuts in one piece, at the price of more stops inside the slab.
 
+When the operator may lift pieces (``derive_cuts_lifting``) every piece
+stays where it is until the plan says STOP: then a piece that is already
+cut free is lifted out of the blade's way. The number of stops is kept as
+small as possible; a layout that can be cut without any has none.
+
+A cut is no longer than it has to be when running it to the slab edge
+would take it over the machine's normal length (``CutLimits``).
+
 This module is used by the planner, and by the check endpoint only when
 a hand-edited plan arrives without cuts. The independent checker does
 NOT import it.
@@ -32,9 +40,9 @@ NOT import it.
 
 from __future__ import annotations
 
-import re
+import math
 from dataclasses import dataclass, field
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 EPS = 1e-6
 _KEY_DECIMALS = 3
@@ -64,11 +72,14 @@ class CutSeg:
     # the blade has nothing to run into beyond it.
     start_on_edge: bool = False
     end_on_edge: bool = False
-    # Only when pieces may be moved between cuts: the cut runs right
+    # Only after a part of the slab was moved aside: the cut runs right
     # through the part it lies in.
     through_part: bool = False
     # The part of the slab this cut lies in (None = the whole slab).
     part: Optional[Frame] = None
+    # Rectangles (indexes) that are no longer in this cut's way: lifted
+    # out before it, or lying in a part that was moved aside.
+    gone: frozenset[int] = frozenset()
     # Whether each end is on the edge of the SLAB (None = same as above).
     slab_ends: Optional[tuple[bool, bool]] = None
 
@@ -127,6 +138,68 @@ class CutSeg:
             if x1 - x0 > EPS and y1 - y0 > EPS:
                 clipped.append((x0, y0, x1 - x0, y1 - y0))
         return clipped
+
+
+@dataclass
+class CutLimits:
+    """How long one cut may be. ``measure`` gives the length of a line on
+    the real stone: ``(orient, centre, start, end) -> mm``."""
+
+    normal: float
+    maximum: float
+    measure: Callable[[str, float, float, float], float] = (
+        lambda _o, _c, start, end: end - start
+    )
+
+    def moves(self, length: float) -> int:
+        """Stone moves needed for a line of this length."""
+        return max(math.ceil((length - 1e-3) / self.maximum) - 1, 0)
+
+    def fit(self, orient: str, centre: float, start: float, end: float,
+            m0: float, m1: float) -> tuple[float, float]:
+        """The line runs ``start..end`` but only ``m0..m1`` is needed. Keep
+        all of it if it is of normal length; otherwise leave off what only
+        cuts waste, as little as possible."""
+        best = None
+        for s, e in ((start, end), (start, m1), (m0, end), (m0, m1)):
+            length = self.measure(orient, centre, s, e)
+            key = (
+                self.moves(length), length > self.normal + 1e-3,
+                -round(e - s, 3),
+            )
+            if best is None or key < best[0]:
+                best = (key, s, e)
+        return best[1], best[2]
+
+
+@dataclass
+class LiftStep:
+    """The operator stops the blade after ``after`` cuts."""
+
+    after: int
+    action: str                      # "lift_piece" or "move_part"
+    pieces: list[int]                # indexes into rects
+    blockers: list[int] = field(default_factory=list)
+    along: Optional[int] = None      # move_part: index of the separating cut
+
+
+LIFT_PIECE = "lift_piece"
+MOVE_PART = "move_part"
+
+
+def _serves(
+    orient: str, lo: float, start: float, end: float, blade: float,
+    rects: Sequence[Rect], among: Optional[Sequence[int]] = None,
+) -> list[int]:
+    """Pieces with a side lying against the line, for part of its length."""
+    out = []
+    for i in (range(len(rects)) if among is None else among):
+        x, y, w, h = rects[i]
+        p0, p1, s0, s1 = (y, y + h, x, x + w) if orient == "h" else (x, x + w, y, y + h)
+        against = abs(p1 - lo) <= 0.01 or abs(p0 - lo - blade) <= 0.01
+        if against and min(s1, end) - max(s0, start) > 0.01:
+            out.append(i)
+    return out
 
 
 def piece_sides(
@@ -219,6 +292,7 @@ def derive_cuts(
     run_out_hard: bool = True,
     blockers: Sequence[Rect] = (),
     allow_partial: bool = False,
+    limits: Optional[CutLimits] = None,
 ) -> tuple[list[CutSeg], list[str]]:
     """Return ``(cuts, problems)`` for the placed rectangles.
 
@@ -350,9 +424,13 @@ def derive_cuts(
         # blade does not follow it off the stone.
         start = max(start, c["along_min"])
         end = min(end, c["along_max"])
+        if limits is not None:
+            start, end = limits.fit(
+                orient, lo + blade / 2.0, start, end, max(m0, start), min(m1, end),
+            )
         cuts.append(CutSeg(
             orient=orient, band_lo=lo, start=start, end=end, blade=blade,
-            serves=sorted(set(c["serves"])),
+            serves=_serves(orient, lo, start, end, blade, rects),
             start_on_edge=start <= c["along_min"] + EPS,
             end_on_edge=end >= c["along_max"] - EPS,
         ))
@@ -368,101 +446,400 @@ def derive_cuts(
     return cuts, problems
 
 
-def derive_cuts_movable(
+# ---------------------------------------------------------------------------
+# With lifting
+# ---------------------------------------------------------------------------
+
+# How many ways of moving parts aside are tried for one slab.
+_MAX_SEARCH = 60
+
+
+@dataclass
+class _Side:
+    """One side of one piece that needs a cut."""
+
+    piece: int
+    orient: str
+    lo: float
+    s0: float
+    s1: float
+    # What stands inside the run-out past its two ends.
+    near: list[int] = field(default_factory=list)
+    near_blockers: list[int] = field(default_factory=list)
+
+
+class _Lifting:
+    """Finds the order of cuts with the fewest stops for one layout.
+
+    Everything that can be cut is cut; then the blade stops, the pieces
+    that are in the way and already cut free are lifted out, and so on.
+    More room never makes a cut impossible, so doing as much as possible
+    before each stop gives the fewest stops.
+
+    Sometimes no piece in the way is free yet: two halves of a slab whose
+    cuts run into each other. Only then a separated PART of the slab, with
+    pieces still to be cut in it, is moved aside.
+    """
+
+    def __init__(self, frame: Frame, rects: Sequence[Rect], blade: float,
+                 run_out: float, blockers: Sequence[Rect],
+                 limits: Optional[CutLimits]) -> None:
+        self.frame, self.rects, self.blade = frame, rects, blade
+        self.run_out, self.blockers, self.limits = run_out, blockers, limits
+        self.sides: list[_Side] = []
+        self.too_close: list[int] = []
+        self.nodes = 0
+        for i, rect in enumerate(rects):
+            for orient, lo, s0, s1 in piece_sides(rect, frame, blade):
+                a, b = (frame[0], frame[2]) if orient == "h" else (frame[1], frame[3])
+                raw = (orient, lo, s0, s1)
+                side = _Side(i, orient, lo, max(s0, a), min(s1, b))
+                states = [side_state(raw, r, blade, run_out) for r in rects]
+                blk = [side_state(raw, r, blade, run_out) for r in blockers]
+                states[i] = CLEAR
+                if TOO_CLOSE in states or TOO_CLOSE in blk:
+                    self.too_close.append(i)
+                    continue
+                side.near = [j for j, st in enumerate(states) if st == CLASH]
+                side.near_blockers = [j for j, st in enumerate(blk) if st == CLASH]
+                self.sides.append(side)
+
+    @staticmethod
+    def _home(r: Rect, parts: Sequence[Frame]) -> int:
+        cx, cy = r[0] + r[2] / 2.0, r[1] + r[3] / 2.0
+        for n, p in enumerate(parts):
+            if p[0] - EPS <= cx <= p[2] + EPS and p[1] - EPS <= cy <= p[3] + EPS:
+                return n
+        return -1
+
+    # A state is (parts, home of each piece, home of each blocker).
+    def _homes(self, parts):
+        return (
+            tuple(parts), tuple(self._home(r, parts) for r in self.rects),
+            tuple(self._home(r, parts) for r in self.blockers),
+        )
+
+    def _blocked_by(self, side: _Side, where, lifted) -> tuple[list[int], bool]:
+        _, home, bhome = where
+        mine = home[side.piece]
+        return (
+            [j for j in side.near if j not in lifted and home[j] == mine],
+            any(bhome[j] == mine for j in side.near_blockers),
+        )
+
+    def solve(self):
+        """``(cost, side phases, stops, places)`` or the furthest it got
+        (cost ``None``). ``stops[k]`` comes after phase ``k``; ``places[k]``
+        is the state during phase ``k``."""
+        start = self._homes([self.frame])
+        return self._search({}, [], [start], set(), 0, 0)
+
+    def _search(self, phase, stops, places, lifted, long_moves, parts_moved):
+        self.nodes += 1
+        phase, stops, places, lifted = dict(phase), list(stops), list(places), set(lifted)
+        while True:
+            k = len(stops)
+            where = places[-1]
+            waiting = []
+            for n, side in enumerate(self.sides):
+                if n in phase:
+                    continue
+                pieces, solid = self._blocked_by(side, where, lifted)
+                if pieces or solid:
+                    waiting.append((n, pieces, solid))
+                else:
+                    phase[n] = k
+            if not waiting:
+                cost = (long_moves, parts_moved, len(stops))
+                return cost, phase, stops, places
+            unfinished = {self.sides[n].piece for n, _, _ in waiting} | set(self.too_close)
+            lift = sorted({
+                j for _, pieces, solid in waiting
+                if not solid and not (set(pieces) & unfinished) for j in pieces
+            })
+            if not lift:
+                break
+            stops.append({"action": LIFT_PIECE, "pieces": lift})
+            places.append(where)
+            lifted.update(lift)
+        # Nothing in the way is cut free yet: move a part aside.
+        stuck = (None, phase, stops, places)
+        best = None
+        if self.nodes < _MAX_SEARCH:
+            for choice in self._separations(where, waiting):
+                part_no, orient, lo, halves, moves = choice
+                parts = list(where[0])
+                parts[part_no:part_no + 1] = halves
+                after = self._homes(parts)
+                inside = [
+                    [j for j, h in enumerate(after[1]) if h == part_no + s and j not in lifted]
+                    for s in (0, 1)
+                ]
+                small = min((0, 1), key=lambda s: (
+                    len(inside[s]), sum(self.rects[j][2] * self.rects[j][3] for j in inside[s]), s,
+                ))
+                got = self._search(
+                    phase,
+                    stops + [{
+                        "action": MOVE_PART, "pieces": inside[small],
+                        "blockers": [j for j, h in enumerate(after[2]) if h == part_no + small],
+                        "band": (orient, lo), "part": where[0][part_no],
+                    }],
+                    places + [after], lifted, long_moves + moves, parts_moved + 1,
+                )
+                if got[0] is not None and (best is None or got[0] < best[0]):
+                    best = got
+                if self.nodes >= _MAX_SEARCH:
+                    break
+        return best or stuck
+
+    def _separations(self, where, waiting):
+        """Lines that run clear through a part and part a waiting cut from
+        what is in its way; the most useful first."""
+        parts, home, bhome = where
+        found = {}
+        for n, side in enumerate(self.sides):
+            no = home[side.piece]
+            if no < 0:
+                continue
+            part = parts[no]
+            key = (no, side.orient, round(side.lo, _KEY_DECIMALS))
+            if key in found:
+                continue
+            lo, hi = side.lo, side.lo + self.blade
+            p_lo, p_hi = (part[1], part[3]) if side.orient == "h" else (part[0], part[2])
+            if lo <= p_lo + EPS or hi >= p_hi - EPS:
+                continue
+            inside = [self.rects[j] for j, h in enumerate(home) if h == no]
+            inside += [self.blockers[j] for j, h in enumerate(bhome) if h == no]
+            if any(_blocks(side.orient, lo, self.blade, r) is not None for r in inside):
+                continue
+            if side.orient == "h":
+                halves = [(part[0], part[1], part[2], lo), (part[0], hi, part[2], part[3])]
+                a, b = part[0], part[2]
+            else:
+                halves = [(part[0], part[1], lo, part[3]), (hi, part[1], part[2], part[3])]
+                a, b = part[1], part[3]
+
+            def low(r: Rect) -> bool:
+                return (r[1] if side.orient == "h" else r[0]) < lo
+
+            helps = 0
+            for m, pieces, _solid in waiting:
+                mine = self.sides[m].piece
+                if home[mine] != no:
+                    continue
+                me = low(self.rects[mine])
+                helps += sum(low(self.rects[j]) != me for j in pieces)
+                helps += sum(
+                    bhome[j] == no and low(self.blockers[j]) != me
+                    for j in self.sides[m].near_blockers
+                )
+            if not helps:
+                found[key] = None
+                continue
+            moves = 0
+            if self.limits is not None:
+                moves = self.limits.moves(self.limits.measure(
+                    side.orient, lo + self.blade / 2.0, a, b,
+                ))
+            found[key] = ((moves, -helps, key), (no, side.orient, lo, halves, moves))
+        return [c for _, c in sorted((v for v in found.values() if v), key=lambda v: v[0])]
+
+    # -- from phases to lines ------------------------------------------------
+
+    def _forced(self, stops, places) -> dict[int, list[tuple[str, float, Frame, int]]]:
+        """Separating lines run right through their part. Each is made in
+        the first phase in which its part exists."""
+        out: dict[int, list] = {}
+        for k, stop in enumerate(stops):
+            if stop["action"] != MOVE_PART:
+                continue
+            first = next(n for n in range(k + 1) if stop["part"] in places[n][0])
+            out.setdefault(first, []).append((*stop["band"], stop["part"], k))
+        return out
+
+    def lines(self, phase, stops, places) -> tuple[list[CutSeg], list[LiftStep]]:
+        phase = dict(phase)
+        # A side cut early may just as well wait for a later cut on the
+        # same line, unless its piece has to be free before that.
+        lifted_at = {
+            j: k for k, stop in enumerate(stops) if stop["action"] == LIFT_PIECE
+            for j in stop["pieces"]
+        }
+        forced = self._forced(stops, places)
+        fixed_bands = {
+            (band_key(o, lo), part) for items in forced.values() for o, lo, part, _ in items
+        }
+        by_band: dict[tuple, list[int]] = {}
+        for n in phase:
+            side = self.sides[n]
+            by_band.setdefault(band_key(side.orient, side.lo), []).append(n)
+        for key, members in by_band.items():
+            if any(b == key for b, _ in fixed_bands):
+                continue
+            wanted = sorted({phase[n] for n in members}, reverse=True)
+            for n in members:
+                last = lifted_at.get(self.sides[n].piece, len(stops))
+                phase[n] = next((w for w in wanted if w <= last), phase[n])
+
+        cuts: list[CutSeg] = []
+        steps: list[LiftStep] = []
+        made: list[tuple[tuple, float, float]] = []      # (band key, from, to)
+        line_of: dict[int, CutSeg] = {}
+        lifted: set[int] = set()
+        for k in range(len(stops) + 1):
+            parts, home, _bhome = places[k]
+            batch: list[CutSeg] = []
+
+            def add(orient, lo, start, end, part) -> CutSeg:
+                p0, p1 = (part[0], part[2]) if orient == "h" else (part[1], part[3])
+                f0, f1 = (
+                    (self.frame[0], self.frame[2]) if orient == "h"
+                    else (self.frame[1], self.frame[3])
+                )
+                no = parts.index(part)
+                on0, on1 = start <= p0 + EPS, end >= p1 - EPS
+                own_part = part != self.frame
+                cut = CutSeg(
+                    orient=orient, band_lo=lo, start=start, end=end, blade=self.blade,
+                    serves=_serves(orient, lo, start, end, self.blade, self.rects,
+                                   [j for j, h in enumerate(home) if h == no]),
+                    start_on_edge=on0, end_on_edge=on1,
+                    through_part=own_part and on0 and on1,
+                    part=part if own_part else None,
+                    slab_ends=(start <= f0 + EPS, end >= f1 - EPS),
+                    gone=frozenset(lifted) | {j for j, h in enumerate(home) if h != no},
+                )
+                batch.append(cut)
+                made.append((band_key(orient, lo), start, end))
+                return cut
+
+            for orient, lo, part, stop_no in forced.get(k, ()):
+                a, b = (part[0], part[2]) if orient == "h" else (part[1], part[3])
+                line_of[stop_no] = add(orient, lo, a, b, part)
+            groups: dict[tuple, list[_Side]] = {}
+            for n, ph in phase.items():
+                if ph == k:
+                    side = self.sides[n]
+                    groups.setdefault(
+                        (home[side.piece], *band_key(side.orient, side.lo)), [],
+                    ).append(side)
+            for key in sorted(groups):
+                self._band_lines(groups[key], places[k], key[0], made, add)
+            batch.sort(key=lambda c: (
+                0 if c.edge_to_edge else 1, -round(c.length, 3), c.orient, c.band_lo, c.start,
+            ))
+            cuts.extend(batch)
+            if k < len(stops):
+                stop = stops[k]
+                if stop["action"] == LIFT_PIECE:
+                    lifted.update(stop["pieces"])
+                steps.append(LiftStep(
+                    after=len(cuts), action=stop["action"], pieces=list(stop["pieces"]),
+                    blockers=list(stop.get("blockers", ())),
+                    along=(
+                        next(n for n, c in enumerate(cuts) if c is line_of[k])
+                        if stop["action"] == MOVE_PART else None
+                    ),
+                ))
+        return cuts, steps
+
+    def _band_lines(self, sides, where, no, made, add) -> None:
+        """The lines of one phase on one band of one part."""
+        parts, home, bhome = where
+        part = parts[no]
+        orient, lo = sides[0].orient, sides[0].lo
+        key = band_key(orient, lo)
+        p0, p1 = (part[0], part[2]) if orient == "h" else (part[1], part[3])
+        # A lifted piece leaves a hole: a line is not run on across it.
+        inside = [self.rects[j] for j, h in enumerate(home) if h == no]
+        inside += [self.blockers[j] for j, h in enumerate(bhome) if h == no]
+        walls = [e for e in (_blocks(orient, lo, self.blade, r) for r in inside) if e]
+        stretches: dict[tuple[float, float], list[float]] = {}
+        for side in sides:
+            f0 = max([p0] + [b for _, b in walls if b <= side.s0 + EPS])
+            f1 = min([p1] + [a for a, _ in walls if a >= side.s1 - EPS])
+            span = stretches.setdefault((round(f0, 3), round(f1, 3)), [side.s0, side.s1, f0, f1])
+            span[0], span[1] = min(span[0], side.s0), max(span[1], side.s1)
+        for m0, m1, f0, f1 in stretches.values():
+            start = p0 if f0 <= p0 + EPS else m0
+            end = p1 if f1 >= p1 - EPS else m1
+            # What an earlier cut on this line already did.
+            again = True
+            while again:
+                again = False
+                for other, a, b in made:
+                    if other != key:
+                        continue
+                    if a <= m0 + EPS and b > m0 + EPS:
+                        m0 = start = b
+                        again = True
+                    if b >= m1 - EPS and a < m1 - EPS:
+                        m1 = end = a
+                        again = True
+            if m1 - m0 <= 1e-3:
+                continue
+            if self.limits is not None:
+                start, end = self.limits.fit(
+                    orient, lo + self.blade / 2.0, start, end, m0, m1,
+                )
+            add(orient, lo, start, end, part)
+
+
+def derive_cuts_lifting(
     frame: Frame,
     rects: Sequence[Rect],
     blade: float,
     run_out: float,
+    policy: str = POLICY_THROUGH,
     max_cut_length: Optional[float] = None,
     run_out_hard: bool = True,
     blockers: Sequence[Rect] = (),
     allow_partial: bool = False,
-) -> tuple[list[CutSeg], list[str]]:
-    """Cuts for a factory that MOVES pieces between cuts.
+    limits: Optional[CutLimits] = None,
+) -> tuple[list[CutSeg], list[LiftStep], list[str]]:
+    """Cuts for an operator who may stop the blade and lift a piece.
 
-    Wherever a cut can run right through the part in hand without
-    touching a piece, it does: the two parts are then moved apart and
-    each is cut on its own, so that cut has no run-out to worry about.
-    Only where no such cut exists (pieces locked around each other) do
-    cuts stop inside the part, and there the run-out rule applies to the
-    pieces of that part alone.
-
-    Cuts come back in cutting order: a through cut first, then everything
-    in the first part it made, then everything in the second.
+    A layout that can be cut without a stop gets none. Otherwise the cuts
+    come back in order with the fewest stops, and the steps say what is
+    lifted after which cut. Same meaning of ``problems``, ``run_out_hard``
+    and ``allow_partial`` as :func:`derive_cuts`.
     """
-    cuts: list[CutSeg] = []
-    problems: list[str] = []
-    fx0, fy0, fx1, fy1 = frame
-
-    def slab_ends(orient: str, start: float, end: float) -> tuple[bool, bool]:
-        lo, hi = (fx0, fx1) if orient == "h" else (fy0, fy1)
-        return start <= lo + EPS, end >= hi - EPS
-
-    def in_part(r: Rect, part: Frame) -> bool:
-        cx, cy = r[0] + r[2] / 2.0, r[1] + r[3] / 2.0
-        return (part[0] - EPS <= cx <= part[2] + EPS
-                and part[1] - EPS <= cy <= part[3] + EPS)
-
-    def solve(part: Frame, idxs: list[int], blks: list[Rect]) -> None:
-        if not idxs:
-            return
-        px0, py0, px1, py1 = part
-        standing = [rects[i] for i in idxs] + blks
-        best = None
-        for i in idxs:
-            for orient, lo, _s0, _s1 in piece_sides(rects[i], part, blade):
-                length = (px1 - px0) if orient == "h" else (py1 - py0)
-                if max_cut_length is not None and length > max_cut_length + EPS:
-                    continue
-                if any(_blocks(orient, lo, blade, r) is not None for r in standing):
-                    continue
-                key = (-round(length, 3), orient, round(lo, 3))
-                if best is None or key < best[0]:
-                    best = (key, orient, lo)
-        if best is None:
-            # Nothing runs right through: these cuts stop inside the part.
-            sub, probs = derive_cuts(
-                part, [rects[i] for i in idxs], blade, run_out, POLICY_THROUGH,
-                max_cut_length, run_out_hard, blks, allow_partial,
-            )
-            problems.extend(
-                re.sub(r"piece #(\d+)", lambda m: f"piece #{idxs[int(m.group(1))]}", msg)
-                for msg in probs
-            )
-            for c in sub:
-                c.serves = [idxs[k] for k in c.serves]
-                c.part = part
-                c.slab_ends = slab_ends(c.orient, c.start, c.end)
-                cuts.append(c)
-            return
-        _, orient, lo = best
-        start, end = (px0, px1) if orient == "h" else (py0, py1)
-        serves = sorted({
-            i for i in idxs
-            for o, l, _a, _b in piece_sides(rects[i], part, blade)
-            if o == orient and abs(l - lo) < 1e-3
-        })
-        cuts.append(CutSeg(
-            orient=orient, band_lo=lo, start=start, end=end, blade=blade,
-            serves=serves, start_on_edge=True, end_on_edge=True,
-            through_part=True, part=part,
-            slab_ends=slab_ends(orient, start, end),
-        ))
-        if orient == "h":
-            halves = [(px0, py0, px1, lo), (px0, lo + blade, px1, py1)]
-        else:
-            halves = [(px0, py0, lo, py1), (lo + blade, py0, px1, py1)]
-        for half in halves:
-            solve(
-                half,
-                [i for i in idxs if in_part(rects[i], half)],
-                [r for r in blks if in_part(r, half)],
-            )
-
-    solve(frame, list(range(len(rects))), list(blockers))
+    plain, problems = derive_cuts(
+        frame, rects, blade, run_out, policy, max_cut_length, True, blockers,
+        False, limits,
+    )
+    if not problems:
+        return plain, [], []
+    job = _Lifting(frame, rects, blade, run_out, blockers, limits)
+    problems = [
+        f"piece #{i} has a neighbour closer than the blade width "
+        f"({blade:g} mm) along one side" for i in job.too_close
+    ]
+    if max_cut_length is not None:
+        problems += [
+            f"piece #{side.piece} needs a {side.s1 - side.s0:.0f} mm cut, longer "
+            f"than the maximum cut length {max_cut_length:g} mm"
+            for side in job.sides if side.s1 - side.s0 > max_cut_length + EPS
+        ]
     if problems and not allow_partial:
-        return [], problems
-    return cuts, problems
+        return [], [], problems
+    cost, phase, stops, places = job.solve()
+    if cost is None:
+        left = [n for n in range(len(job.sides)) if n not in phase]
+        if run_out_hard:
+            problems += [
+                f"the cut along piece #{job.sides[n].piece} would run into another "
+                f"piece, also with lifting: {run_out:g} mm of run-out needed"
+                for n in left
+            ]
+            if not allow_partial:
+                return [], [], problems
+        else:
+            phase.update({n: len(stops) for n in left})
+    cuts, steps = job.lines(phase, stops, places)
+    return cuts, steps, problems
 
 
 def _nearest_crossings(

@@ -7,7 +7,8 @@ Each job folder gets: ``request.json`` (what AVANDAD OS would send),
 one DXF + one PNG per slab and ``cut_table.csv``. Every serial, id and
 size is made up. The drawings say DRAFT: nobody has approved them.
 
-The last job, ``5_hand_drawn_plan_check``, is a plan drawn by hand
+``6_lifting_and_stone_move`` shows stops for lifting and a cut that is
+too long for the machine. The job ``5_hand_drawn_plan_check``, is a plan drawn by hand
 (pieces touching, no cuts) sent to ``/check``.
 """
 from __future__ import annotations
@@ -123,13 +124,36 @@ JOBS: dict[str, dict] = {
              "x_mm": 100, "y_mm": 100, "rotation_deg": 0},
             {"code": "V-02", "length_cm": 150, "width_cm": 50,
              "slab_id": "os-slab-4001", "vein_locked": True,
-             "x_mm": 1400, "y_mm": 1450, "rotation_deg": 0},
+             "x_mm": 1400, "y_mm": 1500, "rotation_deg": 0},
             # The engine places the rest in the space that is left.
             {"code": "FL-41", "length_cm": 304, "width_cm": 45,
              "required_group": "vein-A", "can_rotate": False},
             {"code": "FL-42", "quantity": 3, "length_cm": 60, "width_cm": 40,
              "required_group": "vein-A"},
         ],
+    },
+    "6_lifting_and_stone_move": {
+        "slabs": [
+            {"slab_id": "os-slab-6001", "serial": "DEMO-0006-01",
+             "length_cm": 302, "width_cm": 80, "ownership": "company",
+             "material": "granite", "dense": True, "status": "ok_to_cut"},
+            # 330 cm long: over the 3200 mm the saw cuts in one go.
+            {"slab_id": "os-slab-6002", "serial": "DEMO-0006-02",
+             "length_cm": 330, "width_cm": 100, "ownership": "company",
+             "material": "granite", "dense": True, "status": "ok_to_cut"},
+        ],
+        "pieces": [
+            # Three different heights that only fit side by side.
+            {"code": "LF-61", "length_cm": 100, "width_cm": 50,
+             "slab_id": "os-slab-6001", "can_rotate": False},
+            {"code": "LF-62", "length_cm": 100, "width_cm": 62,
+             "slab_id": "os-slab-6001", "can_rotate": False},
+            {"code": "LF-63", "length_cm": 100, "width_cm": 74,
+             "slab_id": "os-slab-6001", "can_rotate": False},
+            {"code": "LG-64", "quantity": 2, "length_cm": 164.8, "width_cm": 60,
+             "slab_id": "os-slab-6002"},
+        ],
+        "rules": {"pieces_can_be_moved_between_cuts": True},
     },
 }
 

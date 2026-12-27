@@ -1,0 +1,1353 @@
+{
+  "contract_version": "3",
+  "engine_version": "0.1.45",
+  "units": "mm, origin bottom-left of the slab, x along the slab length",
+  "approved": false,
+  "pattern": "random",
+  "options": [
+    {
+      "objective": "with_lifting",
+      "also_best_for": [
+        "least_waste",
+        "largest_offcut",
+        "fewest_cuts"
+      ],
+      "approved": false,
+      "stays_inside_usable": true,
+      "needs_approval": false,
+      "approval_reason": "",
+      "lifting": true,
+      "lifting_reason": "With lifting places 1 more piece(s): the operator stops the blade 1 time(s).",
+      "figures": {
+        "pieces_placed": 5,
+        "pieces_not_placed": 0,
+        "slabs_used": 2,
+        "used_area_m2": 3.8376,
+        "slab_area_m2": 5.716,
+        "waste_pct": 32.86,
+        "scrap_area_m2": 1.8784,
+        "largest_offcut_m2": 0.6534,
+        "cuts": 9,
+        "shared_cuts": 5,
+        "cuts_stopping_inside": 2,
+        "total_cut_length_m": 12.733,
+        "run_out_clashes": 0,
+        "usable_area_m2": 5.716,
+        "usable_area_used_pct": 67.14,
+        "pieces_outside_usable": 0,
+        "pieces_needing_approval": 0,
+        "slabs_needing_approval": 0,
+        "lifting_stops": 1,
+        "parts_moved_aside": 0,
+        "stone_moves": 1,
+        "cuts_near_machine_limit": 0,
+        "cuts_over_machine_limit": 1
+      },
+      "slabs": [
+        {
+          "slab_id": "os-slab-6001",
+          "serial": "DEMO-0006-01",
+          "length_mm": 3020.0,
+          "width_mm": 800.0,
+          "ownership": "company",
+          "material": "granite",
+          "dense": true,
+          "status": "ok_to_cut",
+          "slab_group": null,
+          "plus_mark": false,
+          "size_confirmed": true,
+          "needs_approval": false,
+          "stone_outline_mm": null,
+          "pieces": [
+            {
+              "code": "LF-61",
+              "instance": 1,
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 1000.0,
+              "width_mm": 500.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "LF-62",
+              "instance": 1,
+              "x_mm": 2007.0,
+              "y_mm": 120.0,
+              "length_mm": 1000.0,
+              "width_mm": 620.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "LF-63",
+              "instance": 1,
+              "x_mm": 1003.5,
+              "y_mm": 0.0,
+              "length_mm": 1000.0,
+              "width_mm": 740.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                741.75
+              ],
+              "end_mm": [
+                3020.0,
+                741.75
+              ],
+              "length_mm": 3020.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "LF-62#1",
+                "LF-63#1"
+              ],
+              "machine_length_mm": 3020.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 2,
+              "orientation": "vertical",
+              "start_mm": [
+                1001.75,
+                0.0
+              ],
+              "end_mm": [
+                1001.75,
+                800.0
+              ],
+              "length_mm": 800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "LF-61#1",
+                "LF-63#1"
+              ],
+              "machine_length_mm": 800.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 3,
+              "orientation": "vertical",
+              "start_mm": [
+                2005.25,
+                0.0
+              ],
+              "end_mm": [
+                2005.25,
+                800.0
+              ],
+              "length_mm": 800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "LF-62#1",
+                "LF-63#1"
+              ],
+              "machine_length_mm": 800.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 4,
+              "orientation": "vertical",
+              "start_mm": [
+                3008.75,
+                0.0
+              ],
+              "end_mm": [
+                3008.75,
+                800.0
+              ],
+              "length_mm": 800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "LF-62#1"
+              ],
+              "machine_length_mm": 800.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 5,
+              "orientation": "horizontal",
+              "start_mm": [
+                2007.0,
+                118.25
+              ],
+              "end_mm": [
+                3020.0,
+                118.25
+              ],
+              "length_mm": 1013.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "through_part": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "LF-62#1"
+              ],
+              "machine_length_mm": 1013.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 6,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                501.75
+              ],
+              "end_mm": [
+                1000.0,
+                501.75
+              ],
+              "length_mm": 1000.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "through_part": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "LF-61#1"
+              ],
+              "machine_length_mm": 1000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            }
+          ],
+          "lifting_steps": [
+            {
+              "stop": 1,
+              "after_cut": 4,
+              "action": "lift_piece",
+              "pieces": [
+                "LF-63#1"
+              ],
+              "along_cut": null,
+              "makes_room_for": [
+                5,
+                6
+              ],
+              "text": "After cut 4: STOP. Lift LF-63#1 (already cut free), then continue with cut 5."
+            }
+          ],
+          "lifting_stops": 1,
+          "stone_moves": 0,
+          "offcuts": [
+            {
+              "x_mm": 0.0,
+              "y_mm": 503.5,
+              "length_mm": 1000.0,
+              "width_mm": 236.5,
+              "area_m2": 0.2365,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2007.0,
+              "y_mm": 0.0,
+              "length_mm": 1000.0,
+              "width_mm": 116.5,
+              "area_m2": 0.1165,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 743.5,
+              "length_mm": 1000.0,
+              "width_mm": 56.5,
+              "area_m2": 0.0565,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1003.5,
+              "y_mm": 743.5,
+              "length_mm": 1000.0,
+              "width_mm": 56.5,
+              "area_m2": 0.0565,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2007.0,
+              "y_mm": 743.5,
+              "length_mm": 1000.0,
+              "width_mm": 56.5,
+              "area_m2": 0.0565,
+              "classification": "sample",
+              "contains_defect": false
+            }
+          ],
+          "defects": [],
+          "used_area_m2": 1.86,
+          "usable_area_m2": 2.416,
+          "waste_pct": 23.01,
+          "shared_cuts": 3,
+          "cuts_stopping_inside": 2,
+          "run_out_clashes": 0,
+          "pieces_outside_usable": 0,
+          "warnings": [
+            "After cut 4: STOP. Lift LF-63#1 (already cut free), then continue with cut 5."
+          ]
+        },
+        {
+          "slab_id": "os-slab-6002",
+          "serial": "DEMO-0006-02",
+          "length_mm": 3300.0,
+          "width_mm": 1000.0,
+          "ownership": "company",
+          "material": "granite",
+          "dense": true,
+          "status": "ok_to_cut",
+          "slab_group": null,
+          "plus_mark": false,
+          "size_confirmed": true,
+          "needs_approval": false,
+          "stone_outline_mm": null,
+          "pieces": [
+            {
+              "code": "LG-64",
+              "instance": 1,
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 1648.0,
+              "width_mm": 600.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "LG-64",
+              "instance": 2,
+              "x_mm": 1651.5,
+              "y_mm": 0.0,
+              "length_mm": 1648.0,
+              "width_mm": 600.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                601.75
+              ],
+              "end_mm": [
+                3300.0,
+                601.75
+              ],
+              "length_mm": 3300.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "LG-64#1",
+                "LG-64#2"
+              ],
+              "machine_length_mm": 3300.0,
+              "near_machine_limit": false,
+              "parts": [
+                {
+                  "start_mm": [
+                    0.0,
+                    601.75
+                  ],
+                  "end_mm": [
+                    1649.75,
+                    601.75
+                  ],
+                  "length_mm": 1649.75
+                },
+                {
+                  "start_mm": [
+                    1649.75,
+                    601.75
+                  ],
+                  "end_mm": [
+                    3300.0,
+                    601.75
+                  ],
+                  "length_mm": 1650.25
+                }
+              ],
+              "stone_moves": 1
+            },
+            {
+              "order": 2,
+              "orientation": "vertical",
+              "start_mm": [
+                1649.75,
+                0.0
+              ],
+              "end_mm": [
+                1649.75,
+                1000.0
+              ],
+              "length_mm": 1000.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "LG-64#1",
+                "LG-64#2"
+              ],
+              "machine_length_mm": 1000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 3,
+              "orientation": "vertical",
+              "start_mm": [
+                3301.25,
+                0.0
+              ],
+              "end_mm": [
+                3301.25,
+                1000.0
+              ],
+              "length_mm": 1000.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "LG-64#2"
+              ],
+              "machine_length_mm": 1000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            }
+          ],
+          "lifting_steps": [],
+          "lifting_stops": 0,
+          "stone_moves": 1,
+          "offcuts": [
+            {
+              "x_mm": 0.0,
+              "y_mm": 603.5,
+              "length_mm": 1648.0,
+              "width_mm": 396.5,
+              "area_m2": 0.653432,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1651.5,
+              "y_mm": 603.5,
+              "length_mm": 1648.0,
+              "width_mm": 396.5,
+              "area_m2": 0.653432,
+              "classification": "sample",
+              "contains_defect": false
+            }
+          ],
+          "defects": [],
+          "used_area_m2": 1.9776,
+          "usable_area_m2": 3.3,
+          "waste_pct": 40.07,
+          "shared_cuts": 2,
+          "cuts_stopping_inside": 0,
+          "run_out_clashes": 0,
+          "pieces_outside_usable": 0,
+          "warnings": [
+            "Cut 1 is 3300 mm long, over the machine's 3200 mm: cut it in 2 parts and move the stone 1 time(s)."
+          ]
+        }
+      ],
+      "unplaced": [],
+      "unused_slab_ids": [],
+      "check": {
+        "passed": true,
+        "errors": [],
+        "warnings": [],
+        "checks_run": [
+          "every_piece_once",
+          "slab_status",
+          "slab_size",
+          "slab_assignment",
+          "slab_group",
+          "pattern",
+          "vein_locked",
+          "sizes_unchanged",
+          "on_stone",
+          "outside_usable",
+          "needs_approval",
+          "no_overlap",
+          "blade_gap",
+          "avoid_defects",
+          "cuts_cover_pieces",
+          "cuts_clear_of_pieces",
+          "run_out_clear",
+          "lifting_steps",
+          "cut_length",
+          "edge_to_edge_claims",
+          "offcuts",
+          "figures",
+          "approved"
+        ],
+        "not_checked": [
+          "min_piece_side_mm",
+          "max_cut_length_mm",
+          "min_piece_width_by_material_mm.marble",
+          "min_piece_width_by_material_mm.granite",
+          "min_piece_width_by_material_mm.quartzite",
+          "min_piece_width_by_material_mm.other",
+          "max_outside_usable_mm",
+          "manufacturability of non-rectangular outlines (inside corners, curves)",
+          "blade run-out along the edges of pieces that are cut from a DXF outline",
+          "whether a piece is on the stone, for slabs sent without a stone outline"
+        ],
+        "summary": []
+      }
+    },
+    {
+      "objective": "least_waste",
+      "also_best_for": [
+        "largest_offcut",
+        "fewest_cuts"
+      ],
+      "approved": false,
+      "stays_inside_usable": true,
+      "needs_approval": false,
+      "approval_reason": "",
+      "lifting": false,
+      "lifting_reason": "",
+      "figures": {
+        "pieces_placed": 4,
+        "pieces_not_placed": 1,
+        "slabs_used": 2,
+        "used_area_m2": 3.3376,
+        "slab_area_m2": 5.716,
+        "waste_pct": 41.61,
+        "scrap_area_m2": 2.3784,
+        "largest_offcut_m2": 0.6534,
+        "cuts": 8,
+        "shared_cuts": 2,
+        "cuts_stopping_inside": 1,
+        "total_cut_length_m": 12.64,
+        "run_out_clashes": 0,
+        "usable_area_m2": 5.716,
+        "usable_area_used_pct": 58.39,
+        "pieces_outside_usable": 0,
+        "pieces_needing_approval": 0,
+        "slabs_needing_approval": 0,
+        "lifting_stops": 0,
+        "parts_moved_aside": 0,
+        "stone_moves": 1,
+        "cuts_near_machine_limit": 0,
+        "cuts_over_machine_limit": 1
+      },
+      "slabs": [
+        {
+          "slab_id": "os-slab-6001",
+          "serial": "DEMO-0006-01",
+          "length_mm": 3020.0,
+          "width_mm": 800.0,
+          "ownership": "company",
+          "material": "granite",
+          "dense": true,
+          "status": "ok_to_cut",
+          "slab_group": null,
+          "plus_mark": false,
+          "size_confirmed": true,
+          "needs_approval": false,
+          "stone_outline_mm": null,
+          "pieces": [
+            {
+              "code": "LF-62",
+              "instance": 1,
+              "x_mm": 1100.0,
+              "y_mm": 0.0,
+              "length_mm": 1000.0,
+              "width_mm": 620.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "LF-63",
+              "instance": 1,
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 1000.0,
+              "width_mm": 740.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                741.75
+              ],
+              "end_mm": [
+                3020.0,
+                741.75
+              ],
+              "length_mm": 3020.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "LF-63#1"
+              ],
+              "machine_length_mm": 3020.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 2,
+              "orientation": "vertical",
+              "start_mm": [
+                1001.75,
+                0.0
+              ],
+              "end_mm": [
+                1001.75,
+                800.0
+              ],
+              "length_mm": 800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "LF-63#1"
+              ],
+              "machine_length_mm": 800.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 3,
+              "orientation": "vertical",
+              "start_mm": [
+                1098.25,
+                0.0
+              ],
+              "end_mm": [
+                1098.25,
+                800.0
+              ],
+              "length_mm": 800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "LF-62#1"
+              ],
+              "machine_length_mm": 800.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 4,
+              "orientation": "vertical",
+              "start_mm": [
+                2101.75,
+                0.0
+              ],
+              "end_mm": [
+                2101.75,
+                800.0
+              ],
+              "length_mm": 800.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "LF-62#1"
+              ],
+              "machine_length_mm": 800.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 5,
+              "orientation": "horizontal",
+              "start_mm": [
+                1100.0,
+                621.75
+              ],
+              "end_mm": [
+                3020.0,
+                621.75
+              ],
+              "length_mm": 1920.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": false,
+              "through_part": false,
+              "stops_inside_slab": true,
+              "shared": false,
+              "serves": [
+                "LF-62#1"
+              ],
+              "machine_length_mm": 1920.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            }
+          ],
+          "lifting_steps": [],
+          "lifting_stops": 0,
+          "stone_moves": 0,
+          "offcuts": [
+            {
+              "x_mm": 2103.5,
+              "y_mm": 0.0,
+              "length_mm": 916.5,
+              "width_mm": 620.0,
+              "area_m2": 0.56823,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1100.0,
+              "y_mm": 623.5,
+              "length_mm": 1000.0,
+              "width_mm": 116.5,
+              "area_m2": 0.1165,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2103.5,
+              "y_mm": 623.5,
+              "length_mm": 916.5,
+              "width_mm": 116.5,
+              "area_m2": 0.106772,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1003.5,
+              "y_mm": 0.0,
+              "length_mm": 93.0,
+              "width_mm": 620.0,
+              "area_m2": 0.05766,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 0.0,
+              "y_mm": 743.5,
+              "length_mm": 1000.0,
+              "width_mm": 56.5,
+              "area_m2": 0.0565,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1100.0,
+              "y_mm": 743.5,
+              "length_mm": 1000.0,
+              "width_mm": 56.5,
+              "area_m2": 0.0565,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 2103.5,
+              "y_mm": 743.5,
+              "length_mm": 916.5,
+              "width_mm": 56.5,
+              "area_m2": 0.051782,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1003.5,
+              "y_mm": 623.5,
+              "length_mm": 93.0,
+              "width_mm": 116.5,
+              "area_m2": 0.010835,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1003.5,
+              "y_mm": 743.5,
+              "length_mm": 93.0,
+              "width_mm": 56.5,
+              "area_m2": 0.005254,
+              "classification": "sample",
+              "contains_defect": false
+            }
+          ],
+          "defects": [],
+          "used_area_m2": 1.36,
+          "usable_area_m2": 2.416,
+          "waste_pct": 43.71,
+          "shared_cuts": 0,
+          "cuts_stopping_inside": 1,
+          "run_out_clashes": 0,
+          "pieces_outside_usable": 0,
+          "warnings": []
+        },
+        {
+          "slab_id": "os-slab-6002",
+          "serial": "DEMO-0006-02",
+          "length_mm": 3300.0,
+          "width_mm": 1000.0,
+          "ownership": "company",
+          "material": "granite",
+          "dense": true,
+          "status": "ok_to_cut",
+          "slab_group": null,
+          "plus_mark": false,
+          "size_confirmed": true,
+          "needs_approval": false,
+          "stone_outline_mm": null,
+          "pieces": [
+            {
+              "code": "LG-64",
+              "instance": 1,
+              "x_mm": 0.0,
+              "y_mm": 0.0,
+              "length_mm": 1648.0,
+              "width_mm": 600.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            },
+            {
+              "code": "LG-64",
+              "instance": 2,
+              "x_mm": 1651.5,
+              "y_mm": 0.0,
+              "length_mm": 1648.0,
+              "width_mm": 600.0,
+              "rotation_deg": 0,
+              "outline_mm": null,
+              "cut_whole": false,
+              "vein_locked": false,
+              "outside_usable_mm": 0.0,
+              "needs_approval": false,
+              "moved_mm": null,
+              "flags": [],
+              "warnings": []
+            }
+          ],
+          "cuts": [
+            {
+              "order": 1,
+              "orientation": "horizontal",
+              "start_mm": [
+                0.0,
+                601.75
+              ],
+              "end_mm": [
+                3300.0,
+                601.75
+              ],
+              "length_mm": 3300.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "LG-64#1",
+                "LG-64#2"
+              ],
+              "machine_length_mm": 3300.0,
+              "near_machine_limit": false,
+              "parts": [
+                {
+                  "start_mm": [
+                    0.0,
+                    601.75
+                  ],
+                  "end_mm": [
+                    1649.75,
+                    601.75
+                  ],
+                  "length_mm": 1649.75
+                },
+                {
+                  "start_mm": [
+                    1649.75,
+                    601.75
+                  ],
+                  "end_mm": [
+                    3300.0,
+                    601.75
+                  ],
+                  "length_mm": 1650.25
+                }
+              ],
+              "stone_moves": 1
+            },
+            {
+              "order": 2,
+              "orientation": "vertical",
+              "start_mm": [
+                1649.75,
+                0.0
+              ],
+              "end_mm": [
+                1649.75,
+                1000.0
+              ],
+              "length_mm": 1000.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": true,
+              "serves": [
+                "LG-64#1",
+                "LG-64#2"
+              ],
+              "machine_length_mm": 1000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            },
+            {
+              "order": 3,
+              "orientation": "vertical",
+              "start_mm": [
+                3301.25,
+                0.0
+              ],
+              "end_mm": [
+                3301.25,
+                1000.0
+              ],
+              "length_mm": 1000.0,
+              "blade_width_mm": 3.5,
+              "edge_to_edge": true,
+              "through_part": false,
+              "stops_inside_slab": false,
+              "shared": false,
+              "serves": [
+                "LG-64#2"
+              ],
+              "machine_length_mm": 1000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
+            }
+          ],
+          "lifting_steps": [],
+          "lifting_stops": 0,
+          "stone_moves": 1,
+          "offcuts": [
+            {
+              "x_mm": 0.0,
+              "y_mm": 603.5,
+              "length_mm": 1648.0,
+              "width_mm": 396.5,
+              "area_m2": 0.653432,
+              "classification": "sample",
+              "contains_defect": false
+            },
+            {
+              "x_mm": 1651.5,
+              "y_mm": 603.5,
+              "length_mm": 1648.0,
+              "width_mm": 396.5,
+              "area_m2": 0.653432,
+              "classification": "sample",
+              "contains_defect": false
+            }
+          ],
+          "defects": [],
+          "used_area_m2": 1.9776,
+          "usable_area_m2": 3.3,
+          "waste_pct": 40.07,
+          "shared_cuts": 2,
+          "cuts_stopping_inside": 0,
+          "run_out_clashes": 0,
+          "pieces_outside_usable": 0,
+          "warnings": [
+            "Cut 1 is 3300 mm long, over the machine's 3200 mm: cut it in 2 parts and move the stone 1 time(s)."
+          ]
+        }
+      ],
+      "unplaced": [
+        {
+          "code": "LF-61",
+          "instance": 1,
+          "length_mm": 1000.0,
+          "width_mm": 500.0,
+          "slab_id": "os-slab-6001",
+          "reason": "There is no room left for the piece (1000 x 500 mm) on slab 'os-slab-6001' next to the pieces already planned there (LF-63#1, LF-62#1) while keeping the blade and its 100 mm run-out clear of every piece."
+        }
+      ],
+      "unused_slab_ids": [],
+      "check": {
+        "passed": true,
+        "errors": [],
+        "warnings": [],
+        "checks_run": [
+          "every_piece_once",
+          "slab_status",
+          "slab_size",
+          "slab_assignment",
+          "slab_group",
+          "pattern",
+          "vein_locked",
+          "sizes_unchanged",
+          "on_stone",
+          "outside_usable",
+          "needs_approval",
+          "no_overlap",
+          "blade_gap",
+          "avoid_defects",
+          "cuts_cover_pieces",
+          "cuts_clear_of_pieces",
+          "run_out_clear",
+          "lifting_steps",
+          "cut_length",
+          "edge_to_edge_claims",
+          "offcuts",
+          "figures",
+          "approved"
+        ],
+        "not_checked": [
+          "min_piece_side_mm",
+          "max_cut_length_mm",
+          "min_piece_width_by_material_mm.marble",
+          "min_piece_width_by_material_mm.granite",
+          "min_piece_width_by_material_mm.quartzite",
+          "min_piece_width_by_material_mm.other",
+          "max_outside_usable_mm",
+          "manufacturability of non-rectangular outlines (inside corners, curves)",
+          "blade run-out along the edges of pieces that are cut from a DXF outline",
+          "whether a piece is on the stone, for slabs sent without a stone outline"
+        ],
+        "summary": []
+      }
+    }
+  ],
+  "rules_used": {
+    "edge_trim_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Slab sizes sent by the OS are already the usable size.",
+      "value": 0.0
+    },
+    "blade_width_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Pieces that share one straight cut line are separated by the blade only. The factory's blades are 3.0 and 3.2 mm; 3.5 mm is the default. Choose per job. No gap at the slab edge.",
+      "value": 3.5
+    },
+    "run_out_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The blade runs this far past the end of a cut, in the blade's direction. That strip, one blade wide, must not enter another piece. Running into waste, along an earlier cut or past the slab edge is fine. Set kind to prefer to count clashes as warnings instead.",
+      "value": 100.0
+    },
+    "pieces_can_be_moved_between_cuts": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "The factory can do this: the operator stops the blade, lifts a piece that is already cut free, and continues. False: only plans without lifting are offered. True: a plan with lifting is offered as well, when it places more pieces or saves a slab. Every stop is listed in lifting_steps. Off by default so that nobody receives a plan with stops without asking for it.",
+      "value": true
+    },
+    "allow_rotation_90": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "A piece can switch this off for itself with can_rotate: false.",
+      "value": true
+    },
+    "min_piece_side_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "",
+      "value": null
+    },
+    "max_cut_length_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "Optional hard limit, normally not set. The saw's own limits are cut_length_normal_mm and cut_length_max_mm.",
+      "value": null
+    },
+    "cut_length_normal_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Cuts up to this length are normal. Longer ones, up to cut_length_max_mm, are allowed and marked near_machine_limit. Measured to the real stone edge when the outline is known.",
+      "value": 3100.0
+    },
+    "cut_length_max_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The longest cut in one go. A longer line is cut in parts: cut the first part, move the stone, continue. Each move is counted.",
+      "value": 3200.0
+    },
+    "inside_corner_stop_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "The saw stops this far before a 90-degree inside corner; the rest is cut by hand.",
+      "value": 70.0
+    },
+    "min_piece_width_by_length_mm": {
+      "unit": "mm: [up to length, minimum width]",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Narrower pieces get a warning, never a refusal. Granite counts as dense only when the slab says dense: true. A stone that is not known uses the strictest list. A narrow piece longer than the list goes: likely to break.",
+      "value": {
+        "marble": [
+          [
+            1000.0,
+            50.0
+          ],
+          [
+            2000.0,
+            60.0
+          ],
+          [
+            3000.0,
+            70.0
+          ]
+        ],
+        "granite_dense": [
+          [
+            1000.0,
+            40.0
+          ],
+          [
+            2000.0,
+            50.0
+          ],
+          [
+            3000.0,
+            70.0
+          ]
+        ],
+        "granite_light": [
+          [
+            1500.0,
+            60.0
+          ]
+        ],
+        "quartzite": [
+          [
+            1500.0,
+            60.0
+          ]
+        ]
+      }
+    },
+    "min_piece_width_by_material_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Optional extra minimum per material, whatever the length. Replaced by min_piece_width_by_length_mm; normally not set.",
+      "value": {
+        "marble": null,
+        "granite": null,
+        "quartzite": null,
+        "other": null
+      }
+    },
+    "long_piece_margin_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "What counts as narrow for a piece longer than the minimum-width list goes: up to this much wider than the last minimum. The factory gave no number for this.",
+      "value": 50.0
+    },
+    "company_offcut_min_mm": {
+      "unit": "mm x mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Company stone is kept as stock only if BOTH sides are strictly over.",
+      "value": [
+        1200.0,
+        600.0
+      ]
+    },
+    "customer_offcut_min_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Customer stone is returned only if the SHORT side is strictly over.",
+      "value": 200.0
+    },
+    "min_offcut_listed_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "Leftover strips with a short side below this are counted as waste but not listed one by one.",
+      "value": 50.0
+    },
+    "cutting_tolerance_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "From the approved floor drawing. Used only when COMPARING sizes and positions (does this piece match what was asked, is it inside the usable area, is it on the stone). Never used to shrink a piece.",
+      "value": 3.0
+    },
+    "max_outside_usable_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "How far a piece may reach past the usable rectangle. Not set = limited only by the stone outline. A piece never leaves the stone outline, whatever this says.",
+      "value": null
+    },
+    "outside_usable_free_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "On each side, a piece may reach this far past the usable rectangle without approval. It must stay on the stone: with a stone outline that is checked; without one the stone is taken to reach this far. Going further is only ever a suggestion that needs approval.",
+      "value": 10.0
+    }
+  },
+  "unconfirmed_rules": [
+    "pieces_can_be_moved_between_cuts",
+    "allow_rotation_90",
+    "min_piece_side_mm",
+    "max_cut_length_mm",
+    "inside_corner_stop_mm",
+    "min_piece_width_by_material_mm",
+    "long_piece_margin_mm",
+    "min_offcut_listed_mm",
+    "cutting_tolerance_mm",
+    "max_outside_usable_mm",
+    "outside_usable_free_mm"
+  ],
+  "rules_not_checked": [
+    "min_piece_side_mm",
+    "max_cut_length_mm",
+    "min_piece_width_by_material_mm.marble",
+    "min_piece_width_by_material_mm.granite",
+    "min_piece_width_by_material_mm.quartzite",
+    "min_piece_width_by_material_mm.other",
+    "max_outside_usable_mm"
+  ],
+  "warnings": [],
+  "notes": [
+    "Every option is a suggestion: approved is always false. The engine never approves a plan.",
+    "Positions are the bottom-left corner of each piece, in mm from the slab's bottom-left corner; x runs along the slab length.",
+    "Neighbouring pieces are separated by the blade only: no joint and no extra gap.",
+    "A piece with an outline is kept to that outline and cut from the DXF, unless cut_whole is true: then its full rectangle is sawn out and the outline is shaped later. Outlines are not checked for manufacturability.",
+    "The blade run-out is a hard rule: no plan with a clash is offered. Set the kind of run_out_mm to 'prefer' to count clashes as warnings.",
+    "The cut order is a suggestion: the operator may change it or skip a line. Only the stops are fixed: what is planned after a STOP must not be cut before the piece has been lifted.",
+    "A plan with lifting is only offered when pieces_can_be_moved_between_cuts is true, and when it places more pieces or saves a slab. Its stops are in lifting_steps.",
+    "A piece may reach up to outside_usable_free_mm past the usable rectangle on each side without approval. Anything marked needs_approval is offered only when it saves a slab or places a piece that would not fit otherwise.",
+    "Cut start and end points are the centre line of the blade."
+  ]
+}

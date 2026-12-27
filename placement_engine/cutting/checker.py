@@ -31,11 +31,16 @@ Checks:
 * every side of a sawn piece that is not on the slab edge has a cut
   along it, and no cut goes through a piece;
 * THE COLLISION RULE — the strip one blade wide and ``run_out`` long
-  beyond each end of every cut touches no piece. Warning or error
-  according to the rule's kind; the clashes are counted per slab. When
-  the factory moves pieces between cuts, the cuts are walked in order:
-  a cut that runs right through the part it lies in separates that
-  part, and has no run-out to check;
+  beyond each end of every cut touches no piece. Error or warning
+  according to the rule's kind; the clashes are counted per slab;
+* the lifting steps. The cuts and stops are replayed in order. Every
+  piece stays in the way until a listed step takes it away: a piece can
+  only be lifted when the cuts made so far have freed all its sides, and
+  a part can only be moved aside along a cut that really separates it.
+  Nothing is ever assumed to have been moved without a step;
+* the machine: how long each cut is on the real stone, whether it is
+  marked near the limit, and whether a line that is too long is split
+  into parts that can be cut, with the stone moves counted;
 * cuts marked edge-to-edge really run from edge to edge;
 * offcuts are real leftover stone and are classified correctly;
 * the reported figures match the geometry, and nothing is "approved".
@@ -45,7 +50,7 @@ from __future__ import annotations
 
 from typing import Iterable, Optional, Sequence
 
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry import box as _shapely_box
 
 from placement_engine.cutting.plan_models import (
@@ -79,6 +84,8 @@ CHECKS = (
     "cuts_cover_pieces",
     "cuts_clear_of_pieces",
     "run_out_clear",
+    "lifting_steps",
+    "cut_length",
     "edge_to_edge_claims",
     "offcuts",
     "figures",
@@ -256,12 +263,15 @@ class _CutGeom:
             self.along_min, self.along_max = frame[0], frame[2]
         self.starts_on_edge = self.a0 <= self.along_min + TOL
         self.ends_on_edge = self.a1 >= self.along_max - TOL
-        # Until the cuts are walked (pieces moved between cuts), the only
-        # stone a cut can end on the edge of is the slab itself.
+        # Until a part is moved aside, the only stone a cut can end on
+        # the edge of is the slab itself.
         self.free_start = self.starts_on_edge
         self.free_end = self.ends_on_edge
         self.part: Optional[Box] = None
         self.through = False
+        # Labels of the pieces that are still in this cut's way. None =
+        # all of them.
+        self.standing: Optional[set[str]] = None
 
     @property
     def edge_to_edge(self) -> bool:
@@ -307,65 +317,240 @@ class _CutGeom:
         return out
 
 
-def walk_cuts(cuts: Sequence[_CutGeom], frame: Box) -> None:
-    """For a factory that moves pieces between cuts: go through the cuts
-    in cutting order and work out which part of the slab each one lies
-    in. A cut that runs right through its part splits it in two; the two
-    halves are moved apart, so later cuts only meet the stone of their
-    own part. A cut that stopped inside its part finishes the split later,
-    once another cut has freed the stone it stopped in."""
-    parts: list[Box] = [frame]
-    waiting: list[_CutGeom] = []   # cuts that stopped inside their part
+class _Replay:
+    """Goes through the cuts and the stops of one slab in order."""
 
-    def spans(g: _CutGeom, part: Box) -> bool:
-        lo, hi = (part[0], part[2]) if g.horizontal else (part[1], part[3])
-        blo, bhi = (part[1], part[3]) if g.horizontal else (part[0], part[2])
-        return (g.a0 <= lo + TOL and g.a1 >= hi - TOL
-                and g.band_lo >= blo - TOL and g.band_hi <= bhi + TOL)
+    def __init__(self, sid: str, frame: Box, shapes: Sequence[_Shape],
+                 report: _Report) -> None:
+        self.sid, self.frame, self.report = sid, frame, report
+        self.shapes = {s.label: s for s in shapes}
+        self.parts: list[Box] = [frame]
+        self.lifted: set[str] = set()
+        self.made: list[_CutGeom] = []
 
-    def split(g: _CutGeom, part: Box) -> None:
-        parts.remove(part)
+    def _bad(self, message: str, pieces: Sequence[str] = ()) -> None:
+        self.report.error("lifting_steps", f"Slab {self.sid!r}: {message}", self.sid, pieces)
+
+    @staticmethod
+    def _inside(shape: _Shape, part: Box) -> bool:
+        cx = (shape.box[0] + shape.box[2]) / 2.0
+        cy = (shape.box[1] + shape.box[3]) / 2.0
+        return part[0] <= cx <= part[2] and part[1] <= cy <= part[3]
+
+    def labels_in(self, part: Box) -> set[str]:
+        return {
+            k for k, s in self.shapes.items()
+            if k not in self.lifted and self._inside(s, part)
+        }
+
+    # -- cuts ---------------------------------------------------------------
+
+    def _home(self, g: _CutGeom) -> Optional[Box]:
+        """The part this cut lies in. The blade may be wider than the
+        stone left beside an earlier cut, so its band may stick out of the
+        part sideways, into that earlier cut. It still belongs to the part
+        whose piece it runs along; and it must touch that part."""
+        if len(self.parts) == 1:
+            return self.parts[0]
+        found = []
+        for part in self.parts:
+            lo, hi, p, q = (
+                (part[0], part[2], part[1], part[3]) if g.horizontal
+                else (part[1], part[3], part[0], part[2])
+            )
+            if g.a0 < lo - TOL or g.a1 > hi + TOL:
+                continue
+            if g.band_hi < p - TOL or g.band_lo > q + TOL:
+                continue
+            along = _pieces_along(
+                g, [s for s in self.shapes.values() if s.sawn and self._inside(s, part)],
+            )
+            wholly = g.band_lo >= p - TOL and g.band_hi <= q + TOL
+            if wholly or along:
+                found.append((not along, not wholly, part))
+        return min(found)[2] if found else None
+
+    def cut(self, g: _CutGeom) -> None:
+        home = self._home(g)
+        if home is None:
+            self._bad(
+                f"cut {g.cut.order} does not lie in one part of the stone: a "
+                "part it crosses was moved aside before it.",
+            )
+            home = self.frame
+        g.standing = self.labels_in(home)
+        if home != self.frame:
+            g.part = home
+            lo, hi = (home[0], home[2]) if g.horizontal else (home[1], home[3])
+            g.free_start = g.a0 <= lo + TOL
+            g.free_end = g.a1 >= hi - TOL
+            g.through = g.free_start and g.free_end
+        self.made.append(g)
+
+    # -- stops --------------------------------------------------------------
+
+    def step(self, step) -> None:
+        (self._move_part if step.action == "move_part" else self._lift)(step)
+
+    def _lift(self, step) -> None:
+        if not step.pieces:
+            self._bad(f"the stop after cut {step.after_cut} lifts nothing.")
+        for k in step.pieces:
+            shape = self.shapes.get(k)
+            if shape is None:
+                self._bad(f"the stop after cut {step.after_cut} lifts {k}, which is not on this slab.", [k])
+                continue
+            if k in self.lifted:
+                self._bad(f"piece {k} is lifted twice.", [k])
+                continue
+            if not shape.sawn:
+                self._bad(
+                    f"piece {k} is cut from its outline, so the straight cuts "
+                    "do not free it: it cannot be lifted.", [k],
+                )
+                continue
+            attached = _uncut_sides(shape, self.made, self.frame)
+            if attached:
+                self._bad(
+                    f"piece {k} is lifted after cut {step.after_cut}, but it is "
+                    f"not cut free yet ({', '.join(attached)} side).", [k],
+                )
+                continue
+            self.lifted.add(k)
+
+    def _move_part(self, step) -> None:
+        line = next((g for g in self.made if g.cut.order == step.along_cut), None)
+        if line is None:
+            self._bad(
+                f"the stop after cut {step.after_cut} moves a part aside, but "
+                "names no cut made before it that separates that part.", step.pieces,
+            )
+            return
+        want = set(step.pieces)
+        for part in self.parts:
+            lo, hi, p, q = (
+                (part[0], part[2], part[1], part[3]) if line.horizontal
+                else (part[1], part[3], part[0], part[2])
+            )
+            if not (line.a0 <= lo + TOL and line.a1 >= hi - TOL
+                    and line.band_lo >= p - TOL and line.band_hi <= q + TOL):
+                continue
+            if line.horizontal:
+                halves = [(part[0], part[1], part[2], line.band_lo),
+                          (part[0], line.band_hi, part[2], part[3])]
+            else:
+                halves = [(part[0], part[1], line.band_lo, part[3]),
+                          (line.band_hi, part[1], part[2], part[3])]
+            if want not in (self.labels_in(halves[0]), self.labels_in(halves[1])):
+                continue
+            self.parts.remove(part)
+            self.parts.extend(halves)
+            return
+        self._bad(
+            f"the part moved aside after cut {step.after_cut} is not separated "
+            f"by cut {step.along_cut} with exactly these pieces in it: "
+            f"{', '.join(step.pieces) or 'none'}.", step.pieces,
+        )
+
+
+def replay(
+    sid: str, frame: Box, shapes: Sequence[_Shape], cuts: Sequence[_CutGeom],
+    steps: Sequence, allowed: bool, report: _Report,
+) -> int:
+    """Replay the cuts with the stops between them. Returns how often the
+    operator has to stop."""
+    if steps and not allowed:
+        report.error(
+            "lifting_steps",
+            f"Slab {sid!r}: the plan needs lifting, but lifting is switched "
+            "off in the rules.", sid,
+        )
+    run = _Replay(sid, frame, shapes, report)
+    ordered = sorted((c for c in cuts if c.valid), key=lambda c: c.cut.order)
+    orders = {c.cut.order for c in ordered}
+    for step in steps:
+        if step.after_cut not in orders:
+            run._bad(f"a stop is listed after cut {step.after_cut}, which does not exist.")
+    waiting = sorted(steps, key=lambda st: (st.after_cut, st.stop))
+    for g in ordered:
+        run.cut(g)
+        while waiting and waiting[0].after_cut <= g.cut.order:
+            run.step(waiting.pop(0))
+    return len({st.after_cut for st in steps})
+
+
+def _on_stone(g: _CutGeom, a: float, b: float, stone: Optional[Polygon]) -> float:
+    """How long the saw cuts between ``a`` and ``b``: from stone edge to
+    stone edge when the outline is known."""
+    if stone is None:
+        return max(b - a, 0.0)
+    c = (g.band_lo + g.band_hi) / 2.0
+    x0, y0, x1, y1 = stone.bounds
+    line = (
+        LineString([(x0 - 5.0, c), (x1 + 5.0, c)]) if g.horizontal
+        else LineString([(c, y0 - 5.0), (c, y1 + 5.0)])
+    )
+    met = line.intersection(stone)
+    if met.is_empty:
+        return 0.0
+    mb = met.bounds
+    lo, hi = (mb[0], mb[2]) if g.horizontal else (mb[1], mb[3])
+    return max(min(b, hi) - max(a, lo), 0.0)
+
+
+def _check_length(
+    sid: str, g: _CutGeom, stone: Optional[Polygon], rules: CuttingRules,
+    report: _Report,
+) -> tuple[int, int, int]:
+    """The machine limits. Returns ``(near the limit, over it, moves)``."""
+    c = g.cut
+    normal = rules.cut_length_normal_mm.value
+    most = rules.cut_length_max_mm.value
+    real = _on_stone(g, g.a0, g.a1, stone)
+    over = real > most + TOL
+    near = not over and real > normal + TOL
+
+    def bad(message: str) -> None:
+        report.error("cut_length", f"Cut {c.order} on slab {sid!r} {message}", sid)
+
+    if c.machine_length_mm is not None and abs(c.machine_length_mm - real) > 0.05:
+        bad(f"says it is {c.machine_length_mm:g} mm long on the stone; measured {real:.1f} mm.")
+    if c.near_machine_limit != near:
+        bad(
+            f"is {real:.0f} mm long and must {'' if near else 'not '}be marked "
+            f"near the machine limit ({normal:g} to {most:g} mm)."
+        )
+    if c.stone_moves != max(len(c.parts) - 1, 0):
+        bad(f"says {c.stone_moves} stone move(s) but has {len(c.parts)} part(s).")
+    if not over:
+        if c.parts:
+            bad(f"is {real:.0f} mm long and fits the machine, but is split in parts.")
+        return int(near), 0, 0
+    if len(c.parts) < 2:
+        bad(
+            f"is {real:.0f} mm long; the machine cuts {most:g} mm at most. It "
+            "has to be split in parts with a stone move between them."
+        )
+        return 0, 1, 0
+    at = g.a0
+    for n, part in enumerate(c.parts, start=1):
+        (x1, y1), (x2, y2) = part.start_mm, part.end_mm
         if g.horizontal:
-            halves = [(part[0], part[1], part[2], g.band_lo),
-                      (part[0], g.band_hi, part[2], part[3])]
+            a, b, off = x1, x2, max(abs(y1 - c.start_mm[1]), abs(y2 - c.start_mm[1]))
         else:
-            halves = [(part[0], part[1], g.band_lo, part[3]),
-                      (g.band_hi, part[1], part[2], part[3])]
-        halves = [h for h in halves if h[2] - h[0] > TOL and h[3] - h[1] > TOL]
-        parts.extend(halves)
-        # An earlier cut that stopped short may now reach right across.
-        for half in halves:
-            for old in list(waiting):
-                if half in parts and spans(old, half):
-                    waiting.remove(old)
-                    split(old, half)
-                    break
-
-    for g in sorted((c for c in cuts if c.valid), key=lambda c: c.cut.order):
-        kerf = g.kerf()
-        home = next((
-            part for part in parts
-            if kerf[0] >= part[0] - TOL and kerf[1] >= part[1] - TOL
-            and kerf[2] <= part[2] + TOL and kerf[3] <= part[3] + TOL
-        ), None)
-        if home is None:
-            mx, my = (kerf[0] + kerf[2]) / 2.0, (kerf[1] + kerf[3]) / 2.0
-            home = next((
-                part for part in parts
-                if part[0] - TOL <= mx <= part[2] + TOL
-                and part[1] - TOL <= my <= part[3] + TOL
-            ), None)
-        if home is None:
-            continue
-        g.part = home
-        lo, hi = (home[0], home[2]) if g.horizontal else (home[1], home[3])
-        g.free_start = g.a0 <= lo + TOL
-        g.free_end = g.a1 >= hi - TOL
-        if g.free_start and g.free_end:
-            g.through = True
-            split(g, home)
-        else:
-            waiting.append(g)
+            a, b, off = y1, y2, max(abs(x1 - c.start_mm[0]), abs(x2 - c.start_mm[0]))
+        if off > TOL or abs(a - at) > TOL or b <= a:
+            bad(f"has parts that do not follow each other along the line (part {n}).")
+            return 0, 1, len(c.parts) - 1
+        length = _on_stone(g, a, b, stone)
+        if length > most + TOL:
+            bad(f"has a part {n} of {length:.0f} mm; the machine cuts {most:g} mm at most.")
+        if abs(length - part.length_mm) > 0.05:
+            bad(f"has a part {n} with a length that does not match the line.")
+        at = b
+    if abs(at - g.a1) > TOL:
+        bad("has parts that do not reach the end of the line.")
+    return 0, 1, len(c.parts) - 1
 
 
 # ---------------------------------------------------------------------------
@@ -387,11 +572,8 @@ def check_run_out(
     must not touch any piece. A cut that stops at an earlier cut line is
     no exception: the piece on the other side is still in the way.
 
-    When the factory moves pieces between cuts
-    (``pieces_can_be_moved_between_cuts``) the caller has walked the cuts
-    first (:func:`walk_cuts`): a cut that runs right through its part has
-    no run-out, and stone that was separated and moved away is not in the
-    way.
+    The caller has replayed the cuts first (:func:`replay`): a piece that a
+    listed step lifted out, or a part it moved aside, is not in the way.
 
     A clash is an error when the rule's kind is ``never_break`` and a
     warning otherwise. Either way each one is reported with its slab and
@@ -404,7 +586,10 @@ def check_run_out(
         if not g.valid:
             continue
         for which, strip, _end_pos in g.run_out_strips(run_out):
-            hit = [s.label for s in shapes if s.hits_box(strip)]
+            hit = [
+                s.label for s in shapes
+                if (g.standing is None or s.label in g.standing) and s.hits_box(strip)
+            ]
             if hit:
                 clashes += 1
                 report.by_kind(
@@ -415,7 +600,7 @@ def check_run_out(
                         f"{', '.join(hit)}: less than {run_out:g} mm of clear "
                         f"run-out beyond its {which}."
                         + ("" if hard else
-                           " (Warning until the run-out is confirmed at the machine.)")
+                           " (Only a warning in this request.)")
                     ),
                     slab_id, hit,
                 )
@@ -468,7 +653,8 @@ def check_plan(
 
     totals = {
         "cuts": 0, "shared": 0, "stops": 0, "clashes": 0, "outside": 0,
-        "approval": 0, "slab_approval": 0,
+        "approval": 0, "slab_approval": 0, "lifts": 0, "asides": 0,
+        "moves": 0, "near": 0, "over": 0,
     }
     slab_ids_seen: set[str] = set()
     for sp in plan.slabs:
@@ -519,9 +705,20 @@ def check_plan(
         ("pieces_outside_usable", fig.pieces_outside_usable, totals["outside"]),
         ("pieces_needing_approval", fig.pieces_needing_approval, totals["approval"]),
         ("slabs_needing_approval", fig.slabs_needing_approval, totals["slab_approval"]),
+        ("lifting_stops", fig.lifting_stops, totals["lifts"]),
+        ("parts_moved_aside", fig.parts_moved_aside, totals["asides"]),
+        ("stone_moves", fig.stone_moves, totals["moves"]),
+        ("cuts_near_machine_limit", fig.cuts_near_machine_limit, totals["near"]),
+        ("cuts_over_machine_limit", fig.cuts_over_machine_limit, totals["over"]),
     ):
         if claimed != real:
             report.error("figures", f"Figure {name} says {claimed} but the plan has {real}.")
+    if plan.lifting != (totals["lifts"] > 0):
+        report.error(
+            "figures",
+            f"The plan says it needs {'' if plan.lifting else 'no '}lifting, but "
+            f"it has {totals['lifts']} stop(s).",
+        )
     if plan.stays_inside_usable != (totals["outside"] == 0):
         report.error(
             "figures",
@@ -576,6 +773,7 @@ RULE_WORDS = {
     "cuts_cover_pieces": "piece side(s) without a cut",
     "cuts_clear_of_pieces": "cut(s) that go through a piece",
     "run_out_clear": "cut end(s) whose blade run-out reaches a piece",
+    "lifting_steps": "lifting step(s) that cannot be done as listed",
     "edge_to_edge_claims": "cut(s) described wrongly",
     "offcuts": "offcut problem(s)",
     "figures": "figure(s) that do not match the plan",
@@ -583,7 +781,7 @@ RULE_WORDS = {
     "min_piece_side": "piece(s) under the minimum side",
     "min_piece_width": "piece(s) under the minimum width for the material",
     "long_narrow_piece": "long narrow piece(s) that may break",
-    "cut_length": "cut(s) longer than the maximum",
+    "cut_length": "cut(s) that do not fit the machine as described",
 }
 
 
@@ -886,8 +1084,11 @@ def _check_slab(
 
     # -- cuts ----------------------------------------------------------------
     geoms = [_CutGeom(c, frame) for c in sp.cuts]
-    if rules.pieces_can_be_moved_between_cuts.value:
-        walk_cuts(geoms, frame)
+    lift_stops = replay(
+        sid, frame, shapes, geoms, sp.lifting_steps,
+        rules.pieces_can_be_moved_between_cuts.value, report,
+    )
+    near_n = over_n = moves_n = 0
     sawn = [s for s in shapes if s.sawn]
     max_len = rules.max_cut_length_mm
     shared_real = 0
@@ -949,6 +1150,10 @@ def _check_slab(
             )
         if abs(c.length_mm - (g.a1 - g.a0)) > 2 * TOL:
             report.error("figures", f"Cut {c.order} on slab {sid!r}: stated length does not match the line.", sid)
+        near, over, stone_moves = _check_length(sid, g, stone, rules, report)
+        near_n += near
+        over_n += over
+        moves_n += stone_moves
         if max_len.value is not None and g.a1 - g.a0 > max_len.value + TOL:
             report.by_kind(
                 max_len.kind, "cut_length",
@@ -980,7 +1185,13 @@ def _check_slab(
         report.error("figures", f"Slab {sid!r}: says {sp.run_out_clashes} run-out clashes, the lines show {clashes}.", sid)
     if sp.pieces_outside_usable != outside_n:
         report.error("figures", f"Slab {sid!r}: says {sp.pieces_outside_usable} piece(s) reach past the usable area, measured {outside_n}.", sid)
+    if sp.lifting_stops != lift_stops:
+        report.error("figures", f"Slab {sid!r}: says {sp.lifting_stops} stop(s) for lifting, the steps show {lift_stops}.", sid)
+    if sp.stone_moves != moves_n:
+        report.error("figures", f"Slab {sid!r}: says {sp.stone_moves} stone move(s), the cuts show {moves_n}.", sid)
     return {
+        "lifts": lift_stops, "moves": moves_n, "near": near_n, "over": over_n,
+        "asides": sum(st.action == "move_part" for st in sp.lifting_steps),
         "cuts": len(geoms), "shared": shared_real, "stops": stops_real,
         "clashes": clashes, "outside": outside_n, "approval": approval_n,
         "slab_approval": 1 if slab_needs else 0,
@@ -1132,24 +1343,46 @@ def _check_piece(
             f"Piece {k}: narrowest side {narrow:g} mm is under the minimum "
             f"{min_side.value:g} mm.", sid, [k],
         )
-    material_min = rules.min_piece_width_by_material_mm.value.get(spec.material)
-    if material_min is not None:
-        longest = max(want.length_mm, want.width_mm)
-        long_limit = rules.long_piece_length_mm.value
-        margin = rules.long_piece_margin_mm.value
-        if narrow < material_min - TOL:
-            report.by_kind(
-                rules.min_piece_width_by_material_mm.kind, "min_piece_width",
-                f"Piece {k}: width {narrow:g} mm is under the minimum "
-                f"{material_min:g} mm for {spec.material}.", sid, [k],
-            )
-        elif (long_limit is not None and margin is not None
-              and longest > long_limit and narrow - material_min <= margin + TOL):
-            report.warn(
-                "long_narrow_piece",
-                f"Piece {k} is long and narrow ({longest:g} x {narrow:g} mm) "
-                "and may break. (Placeholder rule.)", sid, [k],
-            )
+    flat = rules.min_piece_width_by_material_mm
+    flat_min = flat.value.get(spec.material)
+    if flat_min is not None and narrow < flat_min - TOL:
+        report.by_kind(
+            flat.kind, "min_piece_width",
+            f"Piece {k}: width {narrow:g} mm is under the minimum "
+            f"{flat_min:g} mm for {spec.material}.", sid, [k],
+        )
+        return
+    # Minimum width by stone and length. Only ever a warning. A granite
+    # that is not marked dense, and a stone that is not named, get the
+    # stricter list.
+    longest = max(want.length_mm, want.width_mm)
+    table = rules.min_piece_width_by_length_mm.value
+    if spec.material == "granite":
+        lists = [table["granite_dense" if spec.dense is True else "granite_light"]]
+    elif spec.material in table:
+        lists = [table[spec.material]]
+    else:
+        lists = list(table.values())
+    need = 0.0
+    past_the_list = False
+    for steps in (x for x in lists if x):
+        fitting = [width for upto, width in steps if longest <= upto + TOL]
+        if fitting:
+            need = max(need, fitting[0])
+        elif narrow <= steps[-1][1] + (rules.long_piece_margin_mm.value or 0.0) + TOL:
+            past_the_list = True
+    if past_the_list:
+        report.warn(
+            "long_narrow_piece",
+            f"Piece {k} is long and narrow ({longest:g} x {narrow:g} mm): "
+            "likely to break.", sid, [k],
+        )
+    elif narrow < need - TOL:
+        report.warn(
+            "min_piece_width",
+            f"Piece {k}: width {narrow:g} mm is under the minimum {need:g} mm "
+            f"for a piece {longest:g} mm long. It may break.", sid, [k],
+        )
 
 
 def _pieces_along(g: _CutGeom, sawn: Sequence[_Shape]) -> set[str]:
@@ -1167,41 +1400,49 @@ def _pieces_along(g: _CutGeom, sawn: Sequence[_Shape]) -> set[str]:
     return out
 
 
+def _uncut_sides(s: _Shape, geoms: Sequence[_CutGeom], frame: Box) -> list[str]:
+    """Sides of a sawn piece that are not on the slab edge and have no cut
+    right along them, for their whole length on the stone."""
+    fx0, fy0, fx1, fy1 = frame
+    x1, y1, x2, y2 = s.box
+    sides = []
+    if x1 > fx0 + TOL:
+        sides.append(("left", False, x1, True, max(y1, fy0), min(y2, fy1)))
+    if x2 < fx1 - TOL:
+        sides.append(("right", False, x2, False, max(y1, fy0), min(y2, fy1)))
+    if y1 > fy0 + TOL:
+        sides.append(("bottom", True, y1, True, max(x1, fx0), min(x2, fx1)))
+    if y2 < fy1 - TOL:
+        sides.append(("top", True, y2, False, max(x1, fx0), min(x2, fx1)))
+    out = []
+    for name, horizontal, coord, band_below, s0, s1 in sides:
+        spans = sorted(
+            (g.a0, g.a1) for g in geoms
+            if g.valid and g.horizontal == horizontal
+            and abs((g.band_hi if band_below else g.band_lo) - coord) <= TOL
+        )
+        reach = s0
+        for a0, a1 in spans:
+            if a0 > reach + TOL:
+                break
+            reach = max(reach, a1)
+        if reach < s1 - TOL:
+            out.append(name)
+    return out
+
+
 def _check_cover(
     sid: str, sawn: Sequence[_Shape], geoms: Sequence[_CutGeom],
     frame: Box, report: _Report,
 ) -> None:
-    """Every side of a sawn piece that is not on the slab edge needs a
-    cut right along it, for its whole length on the stone."""
-    fx0, fy0, fx1, fy1 = frame
+    """Every side of a sawn piece needs a cut, or the slab edge."""
     for s in sawn:
-        x1, y1, x2, y2 = s.box
-        sides = []
-        if x1 > fx0 + TOL:
-            sides.append(("left", False, x1, True, max(y1, fy0), min(y2, fy1)))
-        if x2 < fx1 - TOL:
-            sides.append(("right", False, x2, False, max(y1, fy0), min(y2, fy1)))
-        if y1 > fy0 + TOL:
-            sides.append(("bottom", True, y1, True, max(x1, fx0), min(x2, fx1)))
-        if y2 < fy1 - TOL:
-            sides.append(("top", True, y2, False, max(x1, fx0), min(x2, fx1)))
-        for name, horizontal, coord, band_below, s0, s1 in sides:
-            spans = sorted(
-                (g.a0, g.a1) for g in geoms
-                if g.valid and g.horizontal == horizontal
-                and abs((g.band_hi if band_below else g.band_lo) - coord) <= TOL
+        for name in _uncut_sides(s, geoms, frame):
+            report.error(
+                "cuts_cover_pieces",
+                f"Piece {s.label} on slab {sid!r}: its {name} side has no cut "
+                "along its whole length.", sid, [s.label],
             )
-            reach = s0
-            for a0, a1 in spans:
-                if a0 > reach + TOL:
-                    break
-                reach = max(reach, a1)
-            if reach < s1 - TOL:
-                report.error(
-                    "cuts_cover_pieces",
-                    f"Piece {s.label} on slab {sid!r}: its {name} side has no cut "
-                    "along its whole length.", sid, [s.label],
-                )
 
 
 def _classify(length_mm: float, width_mm: float, ownership: str, rules: CuttingRules) -> str:

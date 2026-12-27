@@ -11,15 +11,16 @@ from pathlib import Path
 import pytest
 
 from placement_engine.cutting import checker
-from placement_engine.cutting.plan_models import OffcutOut, UnplacedPiece
+from placement_engine.cutting.plan_models import LiftingStep, OffcutOut, UnplacedPiece
 from placement_engine.cutting.plan_types import DefectSpec
 from placement_engine.cutting.rules import CuttingRules
 
 from tests.cut_plan_helpers import hand_plan, hcut, piece, slab, vcut
 
 RULES = CuttingRules()
-# The run-out rule switched back to a hard rule (it is a warning by default).
+# The run-out is a hard rule by default; SOFT only warns.
 HARD = RULES.with_overrides({"run_out_mm": {"value": 100, "kind": "never_break"}})
+SOFT = RULES.with_overrides({"run_out_mm": {"value": 100, "kind": "prefer"}})
 SLAB = slab()  # 3000 x 2000 mm
 
 
@@ -76,9 +77,10 @@ def test_collision_ends_differ_by_20mm_with_no_run_out_space_fails():
     (err,) = report.errors
     assert err.pieces == ["B#1"] and "Cut 3" in err.message
 
-    # UPDATE 2: by default the same clash is a WARNING, reported with its
-    # slab and pieces, and counted.
-    soft = checker.check_plan([SLAB], [A, b], RULES, plan)
+    # The default is the hard rule. As "prefer" the same clash is a
+    # WARNING, reported with its slab and pieces, and counted.
+    assert not checker.check_plan([SLAB], [A, b], RULES, plan).passed
+    soft = checker.check_plan([SLAB], [A, b], SOFT, plan)
     assert soft.passed
     (warning,) = [w for w in soft.warnings if w.rule == "run_out_clear"]
     assert warning.slab_id == SLAB.slab_id and warning.pieces == ["B#1"]
@@ -86,7 +88,7 @@ def test_collision_ends_differ_by_20mm_with_no_run_out_space_fails():
 
     # ... and the clash count in the plan has to be the real one.
     plan.slabs[0].run_out_clashes = plan.figures.run_out_clashes = 0
-    assert "figures" in _rules_hit(checker.check_plan([SLAB], [A, b], RULES, plan))
+    assert "figures" in _rules_hit(checker.check_plan([SLAB], [A, b], SOFT, plan))
 
 
 def test_collision_same_pair_with_100mm_clearance_passes():
@@ -136,66 +138,94 @@ def test_collision_rule_follows_the_run_out_setting():
     assert checker.check_plan([SLAB], [A, b], short, hand_plan(SLAB, b_cuts, cuts)).passed
 
 
-def test_collision_moving_pieces_between_cuts_lifts_it_only_at_a_full_cut():
-    """STEP 2 A2: when pieces are moved between cuts, a cut that runs
-    right through the part it lies in separates that part - no run-out to
-    check. The same plan is refused when pieces stay where they are."""
+LIFT = HARD.with_overrides({"pieces_can_be_moved_between_cuts": True})
+
+
+def _lift(after, *pieces, stop=1, room=()):
+    return LiftingStep(stop=stop, after_cut=after, pieces=list(pieces), makes_room_for=list(room))
+
+
+def _aside(after, along, *pieces, stop=1, room=()):
+    return LiftingStep(stop=stop, after_cut=after, action="move_part", along_cut=along,
+                       pieces=list(pieces), makes_room_for=list(room))
+
+
+def test_collision_is_lifted_only_by_a_listed_stop():
+    """B stands 20 mm taller than A. The cut along A's top would run on
+    into B, unless B is cut free first and a listed stop lifts it."""
     b = piece("B", 1000, 520)
     placed = [(A, 0, 0, 0), (b, 1003.5, 0, 0)]
+    cuts = [
+        vcut(1, 1000, 0, 2000, shared=True), vcut(2, 2003.5, 0, 2000),
+        hcut(3, 520, 1003.5, 3000), hcut(4, 500, 0, 1000),
+    ]
 
-    def cuts(through):
-        return [
+    def check(rules, clashes=0, lifting=()):
+        plan = hand_plan(SLAB, placed, cuts, clashes=clashes, lifting=lifting)
+        return checker.check_plan([SLAB], [A, b], rules, plan)
+
+    good = check(LIFT, lifting=[_lift(3, "B#1", room=[4])])
+    assert good.passed, [e.message for e in good.errors]
+    # The switch alone is not enough: the stop has to be listed.
+    assert _rules_hit(check(LIFT, clashes=1)) == ["run_out_clear"]
+    assert _rules_hit(check(HARD, clashes=1)) == ["run_out_clear"]
+    # Lifting is refused when it is switched off.
+    assert "lifting_steps" in _rules_hit(check(HARD, lifting=[_lift(3, "B#1", room=[4])]))
+    # B is not cut free yet after cut 2, and A never is before cut 4.
+    early = check(LIFT, clashes=1, lifting=[_lift(2, "B#1", room=[4])])
+    assert any("not cut free yet" in e.message for e in early.errors)
+    wrong = check(LIFT, clashes=1, lifting=[_lift(3, "A#1", room=[4])])
+    assert any("not cut free yet" in e.message for e in wrong.errors)
+    # Lifting after the cut that needed the room does not help.
+    assert "run_out_clear" in _rules_hit(check(LIFT, clashes=1, lifting=[_lift(4, "B#1")]))
+    # A piece that is not there, twice the same piece, a cut that is not there.
+    assert "lifting_steps" in _rules_hit(check(LIFT, clashes=1, lifting=[_lift(3, "X#1")]))
+    assert "lifting_steps" in _rules_hit(check(LIFT, lifting=[_lift(3, "B#1", "B#1")]))
+    assert "lifting_steps" in _rules_hit(check(LIFT, lifting=[_lift(3, "B#1"), _lift(9, stop=2)]))
+
+
+def test_no_cut_may_claim_to_run_through_a_part_that_was_not_moved_aside():
+    b = piece("B", 1000, 520)
+    placed = [(A, 0, 0, 0), (b, 1003.5, 0, 0)]
+    for rules in (HARD, LIFT):
+        plan = hand_plan(SLAB, placed, [
             vcut(1, 1000, 0, 2000, shared=True), vcut(2, 2003.5, 0, 2000),
-            hcut(3, 500, 0, 1000, through=through),
-            hcut(4, 520, 1003.5, 2003.5, through=through),
-        ]
-
-    may_move = HARD.with_overrides({"pieces_can_be_moved_between_cuts": True})
-    report = checker.check_plan([SLAB], [A, b], may_move, hand_plan(SLAB, placed, cuts(True)))
-    assert report.passed, [e.message for e in report.errors]
-    # Fixed pieces: cut 3 stops 3.5 mm from piece B and would run into it.
-    fixed = checker.check_plan([SLAB], [A, b], HARD, hand_plan(SLAB, placed, cuts(False), clashes=1))
-    assert _rules_hit(fixed) == ["run_out_clear"]
-    # The claim itself is checked: a cut cannot be called "through its
-    # part" when the factory does not move pieces, nor left unmarked when
-    # it does.
-    wrong = checker.check_plan([SLAB], [A, b], HARD, hand_plan(SLAB, placed, cuts(True)))
-    assert "edge_to_edge_claims" in _rules_hit(wrong)
-    unmarked = checker.check_plan([SLAB], [A, b], may_move, hand_plan(SLAB, placed, cuts(False)))
-    assert "edge_to_edge_claims" in _rules_hit(unmarked)
+            hcut(3, 500, 0, 1000, through=True), hcut(4, 520, 1003.5, 2003.5, through=True),
+        ])
+        hit = _rules_hit(checker.check_plan([SLAB], [A, b], rules, plan))
+        assert "edge_to_edge_claims" in hit and "run_out_clear" in hit
 
 
-def test_moving_pieces_between_cuts_does_not_lift_a_cut_that_stops_inside_its_part():
-    """An L-shaped layout has no cut right through: the short cut stops
-    inside its part and its run-out still counts."""
+def test_a_part_moved_aside_is_replayed_and_has_to_be_really_separated():
+    """A and B side by side, C right above them. The cut between A and B
+    would run on into C, so C's part is moved aside before C is finished."""
     b = piece("B", 1000, 520)
     c = piece("C", 2003.5, 600)
-    may_move = HARD.with_overrides({"pieces_can_be_moved_between_cuts": True})
-    # A and B side by side, C right above them; the cut between A and B
-    # stops under C (3.5 mm away) - it does not run through the part.
     placed = [(A, 0, 0, 0), (b, 1003.5, 0, 0), (c, 0, 523.5, 0)]
-    plan = hand_plan(SLAB, placed, [
-        vcut(1, 2003.5, 0, 2000, shared=True), hcut(2, 1123.5, 0, 2003.5, through=True),
-        hcut(3, 520, 0, 2003.5, through=True, shared=True),
-        vcut(4, 1000, 0, 520, through=True, shared=True),
-        hcut(5, 500, 0, 1000, through=True),
-    ])
-    report = checker.check_plan([SLAB], [A, b, c], may_move, plan)
-    assert report.passed, [e.message for e in report.errors]
-    # Same layout, but the cut between A and B is made first, while C is
-    # still attached above it: it stops inside the part and would run on
-    # into C. (Once cut 4 frees the strip, A and B are apart, so cut 5
-    # runs right through its part again.)
-    early = hand_plan(SLAB, placed, [
-        vcut(1, 2003.5, 0, 2000, shared=True), hcut(2, 1123.5, 0, 2003.5, through=True),
-        vcut(3, 1000, 0, 520, shared=True),
-        hcut(4, 520, 0, 2003.5, through=True, shared=True),
-        hcut(5, 500, 0, 1000, through=True),
-    ], clashes=1)
-    report = checker.check_plan([SLAB], [A, b, c], may_move, early)
-    assert [e.message for e in report.errors if e.rule != "run_out_clear"] == []
-    assert _rules_hit(report) == ["run_out_clear"]
-    assert _rules_hit(checker.check_plan([SLAB], [A, b, c], may_move, early)) == ["run_out_clear"]
+
+    def check(cuts, clashes=0, lifting=()):
+        plan = hand_plan(SLAB, placed, cuts, clashes=clashes, lifting=lifting)
+        return checker.check_plan([SLAB], [A, b, c], LIFT, plan)
+
+    cuts = [
+        hcut(1, 520, 0, 3000, shared=True),
+        vcut(2, 1000, 0, 520, shared=True, through=True), vcut(3, 2003.5, 0, 520, through=True),
+        hcut(4, 500, 0, 1000),
+        vcut(5, 2003.5, 523.5, 2000, through=True), hcut(6, 1123.5, 0, 2003.5),
+    ]
+    steps = [_aside(1, 1, "C#1", room=[2, 3]), _lift(3, "B#1", stop=2, room=[4])]
+    good = check(cuts, lifting=steps)
+    assert good.passed, [e.message for e in good.errors]
+    # Without the stops nothing runs through anything.
+    fixed = [cut.model_copy(update={
+        "through_part": False, "stops_inside_slab": not cut.edge_to_edge}) for cut in cuts]
+    assert "run_out_clear" in _rules_hit(check(fixed, clashes=3))
+    # The step has to name the cut that separates the part, and what is in it.
+    for step in (_aside(1, 1, "A#1"), _aside(1, 1, "C#1", "B#1"), _aside(1, 2, "C#1")):
+        assert "lifting_steps" in _rules_hit(check(cuts, lifting=[step, steps[1]]))
+    # A cut across a part that was moved away cannot be made.
+    across = cuts[:4] + [vcut(5, 2003.5, 0, 2000), cuts[5]]
+    assert "lifting_steps" in _rules_hit(check(across, lifting=steps))
 
 
 # ---------------------------------------------------------------------------

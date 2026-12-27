@@ -30,6 +30,21 @@ so a v1 request must add `status` to its slabs.
 - `/dxf` writes **DRAFT** on every drawing unless the request says
   `"approved": true`.
 
+**Engine 0.1.45: the rules confirmed by the factory manager.** The contract
+number stays 3 (fields are only added), but **three defaults changed**:
+
+- **The run-out is a hard rule now** (100 mm, `never_break`). A plan that used to
+  come back with clash warnings now leaves a piece out, or uses another slab.
+- **Lifting is planned stop by stop.** `through_part` is no longer set on every
+  cut. The stops are in `lifting_steps`; a plan sent to `/check` that needs a
+  piece lifted has to list the stop.
+- **Minimum width goes by stone and length** (`min_piece_width_by_length_mm`).
+  `long_piece_length_mm` is retired: still accepted, ignored.
+
+New: `dense` on slabs, the option `with_lifting`, stone moves (`parts`,
+`stone_moves`) and the machine limits `cut_length_normal_mm` and
+`cut_length_max_mm`.
+
 ## What the engine does
 
 The OS sends **slabs** and **pieces**. The engine answers with up to three
@@ -90,6 +105,7 @@ The conversion happens in exactly one file, `placement_engine/cutting/units.py`.
 | `size_confirmed` | Default `true`. `false` = the size was not measured: the slab is still used, **with a warning, and its plan is marked `needs_approval`**. A confirmed slab is opened first. |
 | `ownership` | `company` or `customer` — decides what happens to offcuts. |
 | `material` | `marble`, `granite`, `quartzite` or `other` — decides the minimum piece width warning. |
+| `dense` | Optional, `true` / `false`. Dense stone such as black granite: thinner strips hold. **Left out = the stricter rule.** |
 | `finish` | Free text, passed through. |
 | `defects` | `id`, `type`, optional `action`, `x`, `y`, optional `length_cm`, `width_cm`, optional `polygon`. |
 
@@ -185,9 +201,11 @@ and therefore **not checked**.
 | Rule | Default | Kind | Status |
 |---|---|---|---|
 | `edge_trim_mm` | 0 | never_break | confirmed |
-| `blade_width_mm` | 3.5 | never_break | confirmed |
-| `run_out_mm` | 100 | **prefer (warning)** | unconfirmed |
-| `pieces_can_be_moved_between_cuts` | false (**`true` is supported**) | never_break | unconfirmed |
+| `blade_width_mm` | 3.5 (the factory also has 3.0 and 3.2; choose per job) | never_break | confirmed |
+| `run_out_mm` | 100 | **never_break** | confirmed |
+| `pieces_can_be_moved_between_cuts` | false; `true` = also offer a plan with lifting | never_break | confirmed |
+| `cut_length_normal_mm` | 3100 | prefer | confirmed |
+| `cut_length_max_mm` | 3200 | never_break | confirmed |
 | `allow_rotation_90` | true | never_break | unconfirmed |
 | `cutting_tolerance_mm` | 3 | prefer | unconfirmed |
 | `max_outside_usable_mm` | not set | never_break | unconfirmed |
@@ -195,32 +213,57 @@ and therefore **not checked**.
 | `min_piece_side_mm` | not set | never_break | unconfirmed |
 | `max_cut_length_mm` | not set | never_break | unconfirmed |
 | `inside_corner_stop_mm` | 70 | prefer | unconfirmed |
-| `min_piece_width_by_material_mm` | granite 40, quartzite 70, others not set | prefer | unconfirmed |
-| `long_piece_length_mm` / `long_piece_margin_mm` | 1000 / 50 (placeholder) | prefer | unconfirmed |
+| `min_piece_width_by_length_mm` | see the table below | prefer only | confirmed |
+| `min_piece_width_by_material_mm` | not set (optional extra) | prefer | unconfirmed |
+| `long_piece_margin_mm` | 50 | prefer | unconfirmed |
 | `company_offcut_min_mm` | 1200 x 600 | never_break | confirmed |
 | `customer_offcut_min_mm` | 200 | never_break | confirmed |
 | `min_offcut_listed_mm` | 50 | prefer | unconfirmed |
 
 - **No joint and no extra gap between pieces.** Two pieces that share a cut are
-  exactly one blade (3.5 mm) apart.
+  exactly one blade (3.5 mm by default) apart.
 - **The run-out rule.** The blade runs 100 mm past the end of a cut that stops
   inside the slab. The strip one blade wide and 100 mm long beyond each such end
-  should not touch a piece (it may cross waste, a cut line or the slab edge).
+  must not touch a piece (it may cross waste, a cut line or the slab edge).
   A cut that stops at an earlier cut line still clashes with the piece on the
-  other side. **For now a clash is a warning**: each one is reported with its
-  slab and pieces under `check.warnings` (rule `run_out_clear`) and counted in
-  `run_out_clashes` on the slab and on the option. To make it a hard rule again
-  send `"rules": {"run_out_mm": {"value": 100, "kind": "never_break"}}`.
+  other side, unless that piece has been lifted out. A clash is an error. To
+  get warnings instead send `"rules": {"run_out_mm": {"value": 100, "kind":
+  "prefer"}}`: each clash is then listed under `check.warnings` (rule
+  `run_out_clear`) and counted in `run_out_clashes`.
 - **The kind changes what the planner does.** With `prefer` it places every
   piece it can, picks the plan with the fewest clashes among those, and lists
   each clash. With `never_break` it never returns a clash, and leaves a piece
   out (with the reason) rather than break the rule.
-- **Moving pieces between cuts** (`pieces_can_be_moved_between_cuts: true`). A
-  cut that runs right through the part of the slab it lies in separates that
-  part; the two halves are moved apart, so the blade has nothing to run into.
-  Such a cut has `through_part: true` and no run-out. The run-out still counts
-  for a cut that has to stop inside its part (an L-shaped or pinwheel layout).
-  The checker walks the cuts in order to verify each `through_part`.
+- **Lifting pieces** (`pieces_can_be_moved_between_cuts: true`). The operator can
+  stop the blade, lift a piece that is already cut free and go on. A plan with
+  lifting is offered as an extra option, `with_lifting`, only when it places
+  more pieces or saves a slab (`lifting_reason`), with as few stops as the
+  engine can find. The plan without lifting stays on offer. Each slab lists its
+  `lifting_steps`: `stop` (1, 2, ...), `after_cut`, `pieces`, `makes_room_for`
+  (the cuts that need the room), a plain `text`, and `action`:
+  - `lift_piece` - the pieces are cut free on all sides and are lifted out;
+  - `move_part` - the last resort, when no piece in the way is finished yet: a
+    separated part (by cut `along_cut`) is moved aside and cut there. Counted
+    in `parts_moved_aside`. **Not confirmed by the factory.** Only after such a
+    step can a cut have `through_part: true`.
+- **The longest cut.** Measured to the real stone edge when `outline_mm` is known
+  (`machine_length_mm`). Up to 3100 mm is normal. From 3100 to 3200 mm the cut
+  is marked `near_machine_limit`. Over 3200 mm it comes in `parts`: cut the
+  first, move the stone, go on; `stone_moves` counts the moves, one per line
+  and per move. A line is shortened first where only waste would be cut.
+- **Minimum width, a warning only, never a refusal:**
+
+  | Stone | up to 1000 mm long | up to 1500 | up to 2000 | up to 3000 | longer |
+  |---|---|---|---|---|---|
+  | marble | 50 | 60 | 60 | 70 | likely to break |
+  | granite, `dense: true` | 40 | 50 | 50 | 70 | likely to break |
+  | granite otherwise, quartzite | 60 | 60 | likely to break | likely to break | likely to break |
+
+  "Likely to break" is said of pieces up to `long_piece_margin_mm` (50) wider
+  than the last minimum; the factory gave no number for that. A stone sent as
+  `other` gets the strictest of all.
+- **The cut order is a suggestion.** The operator may change it or skip a line.
+  Only a stop is fixed: what is planned after it must not be cut before it.
 - **The cutting tolerance** (3 mm, from the drawing) is used only when sizes are
   **compared**: a piece up to 3 mm longer than the usable rectangle still fits,
   and a hand-edited piece up to 3 mm off its requested size passes with a
@@ -277,12 +320,14 @@ Designers draw pieces touching, with no blade gap. `/check` is built for that:
 
 ## What comes back
 
-`options` holds up to three plans. Each has an `objective`:
+`options` holds up to three plans. Each has an `objective`. The priority is:
+all pieces placed, fewest slabs, fewest stone moves, fewest lifting stops.
 
 | Objective | Order of preference (fewest pieces left out always comes first) |
 |---|---|
-| `least_waste` | fewest slabs, then fewest pieces past the usable size, then fewest run-out clashes, then least scrap |
-| `with_approval` | only present when accepting what needs approval places more pieces or saves a slab; always listed second |
+| `with_lifting` | only present when lifting is switched on and places more pieces or saves a slab; listed first, or second when it needs more approval than the plan without lifting |
+| `least_waste` | fewest slabs, then fewest stone moves, then fewest pieces past the usable size, then fewest run-out clashes, then least scrap |
+| `with_approval` | only present when accepting what needs approval places more pieces or saves a slab; listed after a plan that needs none |
 | `largest_offcut` | no run-out clashes first, then the biggest single leftover |
 | `fewest_cuts` | no run-out clashes first, then the fewest cuts |
 
@@ -300,13 +345,16 @@ is **never dropped and never made smaller**), `unused_slab_ids`, and the
 `usable_area_m2`, **`usable_area_used_pct`**, `waste_pct`, `scrap_area_m2`,
 `largest_offcut_m2`, `cuts`, **`shared_cuts`**, **`cuts_stopping_inside`**,
 `total_cut_length_m`, **`run_out_clashes`**, **`pieces_outside_usable`**,
-`pieces_needing_approval`, `slabs_needing_approval`.
+`pieces_needing_approval`, `slabs_needing_approval`, **`lifting_stops`**,
+`parts_moved_aside`, **`stone_moves`**, `cuts_near_machine_limit`,
+`cuts_over_machine_limit`. An option also has `lifting` and `lifting_reason`.
 
 Per slab: `status`, `slab_group`, `plus_mark`, `size_confirmed`,
 `needs_approval`, `stone_outline_mm`, the placed `pieces`, the ordered `cuts`
 (start, end, `edge_to_edge`, `through_part`, `stops_inside_slab`, `shared`,
-which pieces each cut `serves`), the `offcuts` with their
-classification, the `defects`, `run_out_clashes`, `pieces_outside_usable`, and
+which pieces each cut `serves`, `machine_length_mm`, `near_machine_limit`,
+`parts`, `stone_moves`), the `lifting_steps`, `lifting_stops` and
+`stone_moves` of the slab, the `offcuts` with their classification, the `defects`, `run_out_clashes`, `pieces_outside_usable`, and
 `warnings`.
 
 ## The independent check
@@ -331,7 +379,9 @@ pieces so cuts, offcuts and figures are worked out again).
 | `no_overlap`, `blade_gap` | outlines overlap, or are closer than the blade |
 | `avoid_defects` | a piece lies over a blue / avoid defect (warning for resin, for `ask` and for a vein-locked piece over a blue sticker); boxes, polygons and points |
 | `cuts_cover_pieces`, `cuts_clear_of_pieces` | a sawn side has no cut, or a cut goes through a piece |
-| `run_out_clear` | the collision rule — **warning by default**, counted per slab |
+| `run_out_clear` | the collision rule; a warning when its kind is `prefer` |
+| `lifting_steps` | a stop that cannot be done as listed: lifting is off, the piece is not cut free yet, the part is not separated, a wrong name. The checker replays cuts and stops in order |
+| `cut_length` | a cut over 3200 mm without parts, a part that is too long, or a wrong length or mark |
 | `edge_to_edge_claims`, `offcuts`, `figures` | a claim does not match the geometry (including `through_part`) |
 | `approved` | a plan claims to be approved |
 
@@ -353,14 +403,17 @@ answers still say `approved: false`.
 - `slab_NN_<slab_id>.dxf` — one per slab, drawn once with all its pieces, in mm.
   Layers: `SLAB_BOUNDARY`, `SLAB_USABLE_AREA`, `CUT_PIECES`, `DIMENSIONS`,
   `LABELS` (the existing names) plus `CUT_LINES`, `DEFECTS`, `OFFCUTS`,
-  `STONE_OUTLINE` and `DRAFT`.
+  `STONE_OUTLINE`, `LIFTING`, `STONE_MOVES` and `DRAFT`. **Every cut has its
+  number in a circle.** The piece to lift says "STOP 1: LIFT after cut 6", a
+  long cut says "move stone here" and the whole order is written below the slab.
 - `cut_table.csv` — one row per piece, for the operator to type in: `slab_id`,
   `serial`, `code`, `instance`, `length_mm`, `width_mm`, `x_mm`, `y_mm`,
   `rotation_deg`, `shape`, `flags`, `outside_usable_mm`, `needs_approval`,
   `vein_locked`.
 - `slab_NN_<slab_id>.png` — preview per slab: stone outline, pieces with code
-  and size, cut lines, defects, offcuts, waste %, run-out clashes. Pieces that
-  need approval are drawn in orange.
+  and size, numbered cuts, defects, offcuts, waste %, run-out clashes, and the
+  cutting order beside it. Pieces to lift are yellow, pieces that need approval
+  orange.
 
 ## Errors
 
@@ -382,8 +435,9 @@ More samples, with drawings, are in `examples/cut_plans/`: `1_simple`,
 (blue, resin, a sticker with no size, an `ask` mark and a broken-corner
 polygon), `4_vein_locked_and_stone_outline` (locked pieces, a stone outline, a
 slab that is not cleared, and an option that goes past the usable area and
-needs approval) and `5_hand_drawn_plan_check` (a plan drawn touching, sent to
-`/check`). Regenerate them with `python scripts/make_cut_plan_examples.py`.
+needs approval), `5_hand_drawn_plan_check` (a plan drawn touching, sent to
+`/check`) and `6_lifting_and_stone_move` (stops for lifting, and a cut over
+3200 mm). Regenerate them with `python scripts/make_cut_plan_examples.py`.
 
 ### Request — `POST /api/v1/cut-plans`
 
@@ -450,7 +504,7 @@ approval (`needs_approval: false`).
 ```json
 {
   "contract_version": "3",
-  "engine_version": "0.1.41",
+  "engine_version": "0.1.45",
   "units": "mm, origin bottom-left of the slab, x along the slab length",
   "approved": false,
   "pattern": "random",
@@ -464,6 +518,8 @@ approval (`needs_approval: false`).
       "stays_inside_usable": true,
       "needs_approval": false,
       "approval_reason": "",
+      "lifting": false,
+      "lifting_reason": "",
       "figures": {
         "pieces_placed": 3,
         "pieces_not_placed": 0,
@@ -482,7 +538,12 @@ approval (`needs_approval: false`).
         "usable_area_used_pct": 22.67,
         "pieces_outside_usable": 0,
         "pieces_needing_approval": 0,
-        "slabs_needing_approval": 0
+        "slabs_needing_approval": 0,
+        "lifting_stops": 0,
+        "parts_moved_aside": 0,
+        "stone_moves": 0,
+        "cuts_near_machine_limit": 0,
+        "cuts_over_machine_limit": 0
       },
       "slabs": [
         {
@@ -492,6 +553,7 @@ approval (`needs_approval: false`).
           "width_mm": 2000.0,
           "ownership": "company",
           "material": "marble",
+          "dense": null,
           "status": "ok_to_cut",
           "slab_group": "vein-A",
           "plus_mark": false,
@@ -571,7 +633,11 @@ approval (`needs_approval: false`).
               "shared": false,
               "serves": [
                 "RS-02#1"
-              ]
+              ],
+              "machine_length_mm": 3000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
             },
             {
               "order": 2,
@@ -592,7 +658,11 @@ approval (`needs_approval: false`).
               "shared": false,
               "serves": [
                 "ST-01#1"
-              ]
+              ],
+              "machine_length_mm": 3000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
             },
             {
               "order": 3,
@@ -614,7 +684,11 @@ approval (`needs_approval: false`).
               "serves": [
                 "ST-01#1",
                 "ST-01#2"
-              ]
+              ],
+              "machine_length_mm": 1600.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
             },
             {
               "order": 4,
@@ -636,7 +710,11 @@ approval (`needs_approval: false`).
               "serves": [
                 "ST-01#1",
                 "ST-01#2"
-              ]
+              ],
+              "machine_length_mm": 1000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
             },
             {
               "order": 5,
@@ -657,7 +735,11 @@ approval (`needs_approval: false`).
               "shared": false,
               "serves": [
                 "ST-01#2"
-              ]
+              ],
+              "machine_length_mm": 1000.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
             },
             {
               "order": 6,
@@ -678,9 +760,16 @@ approval (`needs_approval: false`).
               "shared": false,
               "serves": [
                 "RS-02#1"
-              ]
+              ],
+              "machine_length_mm": 300.0,
+              "near_machine_limit": false,
+              "parts": [],
+              "stone_moves": 0
             }
           ],
+          "lifting_steps": [],
+          "lifting_stops": 0,
+          "stone_moves": 0,
           "offcuts": [
             {
               "x_mm": 1200.0,
@@ -811,6 +900,8 @@ approval (`needs_approval: false`).
           "cuts_cover_pieces",
           "cuts_clear_of_pieces",
           "run_out_clear",
+          "lifting_steps",
+          "cut_length",
           "edge_to_edge_claims",
           "offcuts",
           "figures",
@@ -820,6 +911,8 @@ approval (`needs_approval: false`).
           "min_piece_side_mm",
           "max_cut_length_mm",
           "min_piece_width_by_material_mm.marble",
+          "min_piece_width_by_material_mm.granite",
+          "min_piece_width_by_material_mm.quartzite",
           "min_piece_width_by_material_mm.other",
           "max_outside_usable_mm",
           "manufacturability of non-rectangular outlines (inside corners, curves)",
@@ -842,21 +935,21 @@ approval (`needs_approval: false`).
       "unit": "mm",
       "kind": "never_break",
       "status": "confirmed",
-      "note": "Pieces that share one straight cut line are separated by the blade only. Factory range 3.25-3.5 mm. No gap at the slab edge.",
+      "note": "Pieces that share one straight cut line are separated by the blade only. The factory's blades are 3.0 and 3.2 mm; 3.5 mm is the default. Choose per job. No gap at the slab edge.",
       "value": 3.5
     },
     "run_out_mm": {
       "unit": "mm",
-      "kind": "prefer",
-      "status": "unconfirmed",
-      "note": "The blade runs this far past the end of a cut. That strip, one blade wide, should not touch any piece. It may cross waste, a cut line or the slab edge. A WARNING (clashes are counted per slab) until it is confirmed at the machine; set kind to never_break to make it a hard rule again.",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The blade runs this far past the end of a cut, in the blade's direction. That strip, one blade wide, must not enter another piece. Running into waste, along an earlier cut or past the slab edge is fine. Set kind to prefer to count clashes as warnings instead.",
       "value": 100.0
     },
     "pieces_can_be_moved_between_cuts": {
       "unit": "yes/no",
       "kind": "never_break",
-      "status": "unconfirmed",
-      "note": "False: pieces stay where they are until the whole slab is finished, so a cut that stops inside the slab needs its run-out clear. True: after a cut that runs right through a part, the two parts are moved apart and each is cut on its own; such a cut has no run-out problem.",
+      "status": "confirmed",
+      "note": "The factory can do this: the operator stops the blade, lifts a piece that is already cut free, and continues. False: only plans without lifting are offered. True: a plan with lifting is offered as well, when it places more pieces or saves a slab. Every stop is listed in lifting_steps. Off by default so that nobody receives a plan with stops without asking for it.",
       "value": false
     },
     "allow_rotation_90": {
@@ -877,8 +970,22 @@ approval (`needs_approval: false`).
       "unit": "mm",
       "kind": "never_break",
       "status": "unconfirmed",
-      "note": "",
+      "note": "Optional hard limit, normally not set. The saw's own limits are cut_length_normal_mm and cut_length_max_mm.",
       "value": null
+    },
+    "cut_length_normal_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Cuts up to this length are normal. Longer ones, up to cut_length_max_mm, are allowed and marked near_machine_limit. Measured to the real stone edge when the outline is known.",
+      "value": 3100.0
+    },
+    "cut_length_max_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The longest cut in one go. A longer line is cut in parts: cut the first part, move the stone, continue. Each move is counted.",
+      "value": 3200.0
     },
     "inside_corner_stop_mm": {
       "unit": "mm",
@@ -887,30 +994,71 @@ approval (`needs_approval: false`).
       "note": "The saw stops this far before a 90-degree inside corner; the rest is cut by hand.",
       "value": 70.0
     },
+    "min_piece_width_by_length_mm": {
+      "unit": "mm: [up to length, minimum width]",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Narrower pieces get a warning, never a refusal. Granite counts as dense only when the slab says dense: true. A stone that is not known uses the strictest list. A narrow piece longer than the list goes: likely to break.",
+      "value": {
+        "marble": [
+          [
+            1000.0,
+            50.0
+          ],
+          [
+            2000.0,
+            60.0
+          ],
+          [
+            3000.0,
+            70.0
+          ]
+        ],
+        "granite_dense": [
+          [
+            1000.0,
+            40.0
+          ],
+          [
+            2000.0,
+            50.0
+          ],
+          [
+            3000.0,
+            70.0
+          ]
+        ],
+        "granite_light": [
+          [
+            1500.0,
+            60.0
+          ]
+        ],
+        "quartzite": [
+          [
+            1500.0,
+            60.0
+          ]
+        ]
+      }
+    },
     "min_piece_width_by_material_mm": {
       "unit": "mm",
       "kind": "prefer",
       "status": "unconfirmed",
-      "note": "Narrower pieces get a warning. None = not set for that material.",
+      "note": "Optional extra minimum per material, whatever the length. Replaced by min_piece_width_by_length_mm; normally not set.",
       "value": {
         "marble": null,
-        "granite": 40.0,
-        "quartzite": 70.0,
+        "granite": null,
+        "quartzite": null,
         "other": null
       }
-    },
-    "long_piece_length_mm": {
-      "unit": "mm",
-      "kind": "prefer",
-      "status": "unconfirmed",
-      "note": "Placeholder. Pieces longer than this get the narrow-piece check.",
-      "value": 1000.0
     },
     "long_piece_margin_mm": {
       "unit": "mm",
       "kind": "prefer",
       "status": "unconfirmed",
-      "note": "Placeholder. A long piece within this distance of its minimum width gets a warning, because long narrow pieces break.",
+      "note": "What counts as narrow for a piece longer than the minimum-width list goes: up to this much wider than the last minimum. The factory gave no number for this.",
       "value": 50.0
     },
     "company_offcut_min_mm": {
@@ -960,14 +1108,11 @@ approval (`needs_approval: false`).
     }
   },
   "unconfirmed_rules": [
-    "run_out_mm",
-    "pieces_can_be_moved_between_cuts",
     "allow_rotation_90",
     "min_piece_side_mm",
     "max_cut_length_mm",
     "inside_corner_stop_mm",
     "min_piece_width_by_material_mm",
-    "long_piece_length_mm",
     "long_piece_margin_mm",
     "min_offcut_listed_mm",
     "cutting_tolerance_mm",
@@ -978,6 +1123,8 @@ approval (`needs_approval: false`).
     "min_piece_side_mm",
     "max_cut_length_mm",
     "min_piece_width_by_material_mm.marble",
+    "min_piece_width_by_material_mm.granite",
+    "min_piece_width_by_material_mm.quartzite",
     "min_piece_width_by_material_mm.other",
     "max_outside_usable_mm"
   ],
@@ -987,7 +1134,9 @@ approval (`needs_approval: false`).
     "Positions are the bottom-left corner of each piece, in mm from the slab's bottom-left corner; x runs along the slab length.",
     "Neighbouring pieces are separated by the blade only: no joint and no extra gap.",
     "A piece with an outline is kept to that outline and cut from the DXF, unless cut_whole is true: then its full rectangle is sawn out and the outline is shaped later. Outlines are not checked for manufacturability.",
-    "Blade run-out clashes are warnings (counted per slab) while the run_out_mm rule is of kind 'prefer'; set its kind to 'never_break' to make them errors.",
+    "The blade run-out is a hard rule: no plan with a clash is offered. Set the kind of run_out_mm to 'prefer' to count clashes as warnings.",
+    "The cut order is a suggestion: the operator may change it or skip a line. Only the stops are fixed: what is planned after a STOP must not be cut before the piece has been lifted.",
+    "A plan with lifting is only offered when pieces_can_be_moved_between_cuts is true, and when it places more pieces or saves a slab. Its stops are in lifting_steps.",
     "A piece may reach up to outside_usable_free_mm past the usable rectangle on each side without approval. Anything marked needs_approval is offered only when it saves a slab or places a piece that would not fit otherwise.",
     "Cut start and end points are the centre line of the blade."
   ]

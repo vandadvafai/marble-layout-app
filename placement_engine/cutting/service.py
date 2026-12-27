@@ -59,9 +59,14 @@ NOTES = [
     "A piece with an outline is kept to that outline and cut from the DXF, "
     "unless cut_whole is true: then its full rectangle is sawn out and the "
     "outline is shaped later. Outlines are not checked for manufacturability.",
-    "Blade run-out clashes are warnings (counted per slab) while the "
-    "run_out_mm rule is of kind 'prefer'; set its kind to 'never_break' to "
-    "make them errors.",
+    "The blade run-out is a hard rule: no plan with a clash is offered. "
+    "Set the kind of run_out_mm to 'prefer' to count clashes as warnings.",
+    "The cut order is a suggestion: the operator may change it or skip a "
+    "line. Only the stops are fixed: what is planned after a STOP must not "
+    "be cut before the piece has been lifted.",
+    "A plan with lifting is only offered when "
+    "pieces_can_be_moved_between_cuts is true, and when it places more "
+    "pieces or saves a slab. Its stops are in lifting_steps.",
     "A piece may reach up to outside_usable_free_mm past the usable "
     "rectangle on each side without approval. Anything marked "
     "needs_approval is offered only when it saves a slab or places a piece "
@@ -148,7 +153,7 @@ def _normalise_plan(job: Job, raw: dict[str, Any]) -> dict[str, Any]:
         if spec is not None:
             sp.setdefault("length_mm", spec.length_mm)
             sp.setdefault("width_mm", spec.width_mm)
-            for name in ("serial", "ownership", "material", "status",
+            for name in ("serial", "ownership", "material", "dense", "status",
                          "slab_group", "plus_mark", "size_confirmed"):
                 sp.setdefault(name, getattr(spec, name))
             sp.setdefault("needs_approval", not spec.size_confirmed)
@@ -344,6 +349,7 @@ def _recompute(
         "slabs": slabs_out,
         "figures": figures,
         "stays_inside_usable": figures.pieces_outside_usable == 0,
+        "lifting": figures.lifting_stops > 0,
         "needs_approval": (
             figures.pieces_needing_approval > 0 or figures.slabs_needing_approval > 0
         ),

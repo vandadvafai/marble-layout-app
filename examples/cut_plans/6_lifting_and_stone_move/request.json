@@ -1,0 +1,57 @@
+{
+  "slabs": [
+    {
+      "slab_id": "os-slab-6001",
+      "serial": "DEMO-0006-01",
+      "length_cm": 302,
+      "width_cm": 80,
+      "ownership": "company",
+      "material": "granite",
+      "dense": true,
+      "status": "ok_to_cut"
+    },
+    {
+      "slab_id": "os-slab-6002",
+      "serial": "DEMO-0006-02",
+      "length_cm": 330,
+      "width_cm": 100,
+      "ownership": "company",
+      "material": "granite",
+      "dense": true,
+      "status": "ok_to_cut"
+    }
+  ],
+  "pieces": [
+    {
+      "code": "LF-61",
+      "length_cm": 100,
+      "width_cm": 50,
+      "slab_id": "os-slab-6001",
+      "can_rotate": false
+    },
+    {
+      "code": "LF-62",
+      "length_cm": 100,
+      "width_cm": 62,
+      "slab_id": "os-slab-6001",
+      "can_rotate": false
+    },
+    {
+      "code": "LF-63",
+      "length_cm": 100,
+      "width_cm": 74,
+      "slab_id": "os-slab-6001",
+      "can_rotate": false
+    },
+    {
+      "code": "LG-64",
+      "quantity": 2,
+      "length_cm": 164.8,
+      "width_cm": 60,
+      "slab_id": "os-slab-6002"
+    }
+  ],
+  "rules": {
+    "pieces_can_be_moved_between_cuts": true
+  }
+}

@@ -20,7 +20,11 @@ from tests.cut_plan_benchmarks import (
 URL = "/api/v1/cut-plans"
 client = TestClient(app)
 
-RUN_OUT_60 = {"run_out_mm": {"value": 60, "kind": "never_break"}}
+# The factory's rules, written out: 100 mm run-out as a hard rule.
+NO_LIFT = {"run_out_mm": {"value": 100, "kind": "never_break"},
+           "pieces_can_be_moved_between_cuts": False}
+LIFT = {**NO_LIFT, "pieces_can_be_moved_between_cuts": True}
+SOFT = {"run_out_mm": {"value": 100, "kind": "prefer"}}
 
 
 def _plan(body, rules=None):
@@ -33,9 +37,9 @@ def _plan(body, rules=None):
     return options
 
 
-def _check(bench):
+def _check(bench, rules=None):
     body = {k: bench[k] for k in ("slabs", "pieces", "pattern") if k in bench}
-    r = client.post(f"{URL}/check", json={**body, "plan": bench["plan"]})
+    r = client.post(f"{URL}/check", json={**body, "plan": bench["plan"], "rules": rules or {}})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -45,14 +49,30 @@ def _check(bench):
 # ---------------------------------------------------------------------------
 
 
+def _stops_are_listed(option):
+    """Every stop names a cut and pieces, the counts agree, and only a cut
+    in a part that was moved aside is described as running through it."""
+    f = option["figures"]
+    assert f["lifting_stops"] == sum(s["lifting_stops"] for s in option["slabs"])
+    assert option["lifting"] is (f["lifting_stops"] > 0)
+    for s in option["slabs"]:
+        orders = {c["order"] for c in s["cuts"]}
+        for step in s["lifting_steps"]:
+            assert step["after_cut"] in orders and step["makes_room_for"] and step["text"]
+        if not any(step["action"] == "move_part" for step in s["lifting_steps"]):
+            assert not any(c["through_part"] for c in s["cuts"])
+
+
 def _wall_checks(bench, n_pieces, n_slabs):
     body = without_positions(bench, keep_locked=False)
     assert all(p.get("can_rotate") is False for p in body["pieces"])     # no rotation
     assert all("x_mm" not in p for p in body["pieces"])                  # positions removed
 
-    # F1: run-out 60 (hard) and the 10 mm allowance: everything placed.
-    best = _plan(body, RUN_OUT_60)[0]
-    row = figures_row("ours, run-out 60", best)
+    # Run-out 100 (hard), lifting on: everything placed, no clash.
+    options = _plan(body, LIFT)
+    best = options[0]
+    _stops_are_listed(best)
+    row = figures_row("ours, with lifting", best)
     assert (row["pieces"], row["not_placed"]) == (n_pieces, 0), best["unplaced"]
     assert row["slabs"] <= n_slabs and row["clashes"] == 0 and row["need_approval"] == 0
     group_of = {s["slab_id"]: s.get("slab_group") for s in bench["slabs"]}
@@ -63,18 +83,25 @@ def _wall_checks(bench, n_pieces, n_slabs):
             if want[p["code"]] is not None:
                 assert group_of[s["slab_id"]] == want[p["code"]]
 
-    # F1: run-out 100 as "prefer": everything placed, the clashes reported.
-    soft = _plan(body)[0]
+    # Lifting off: no stop anywhere, no clash, and what does not fit is
+    # reported. The same plan is still offered when lifting is on.
+    fixed = _plan(body, NO_LIFT)[0]
+    assert fixed["figures"]["lifting_stops"] == 0 and not fixed["lifting"]
+    assert fixed["figures"]["run_out_clashes"] == 0
+    assert any(not o["lifting"] for o in options)
+
+    # Run-out 100 as "prefer": everything placed, the clashes reported.
+    soft = _plan(body, SOFT)[0]
     row = figures_row("ours, run-out 100 prefer", soft)
     assert (row["pieces"], row["not_placed"]) == (n_pieces, 0), soft["unplaced"]
     listed = [w for w in soft["check"]["warnings"] if w["rule"] == "run_out_clear"]
     assert len(listed) == row["clashes"] == soft["figures"]["run_out_clashes"]
-    return best, soft
+    return best, soft, fixed
 
 
-def _wall_original_checks(bench):
+def _wall_original_checks(bench, rules=None):
     # F2: the plan as drawn is readable by /check, with a short list.
-    data = _check(bench)
+    data = _check(bench, rules)
     check = data["check"]
     assert data["approved"] is False and data["cuts_were_derived"] is True
     assert len(check["summary"]) <= 8
@@ -87,14 +114,14 @@ def _wall_original_checks(bench):
 def test_standin_wall_all_60_pieces_on_18_slabs():
     bench = standin_wall()
     assert (len(bench["slabs"]), len(bench["pieces"])) == (18, 60)
-    best, soft = _wall_checks(bench, 60, 18)
+    best, soft, fixed = _wall_checks(bench, 60, 18)
     assert figures_row("", best)["slabs"] == 18
     assert figures_row("", soft)["clashes"] > 0          # 100 mm does not fit clear
 
 
 def test_standin_wall_original_is_readable_by_check_with_a_short_list():
     bench = standin_wall()
-    data = _wall_original_checks(bench)
+    data = _wall_original_checks(bench, SOFT)
     check = data["check"]
     assert check["passed"] is True, check["errors"]
     # Drawn touching: 42 pieces had to move by the blade width.
@@ -107,7 +134,7 @@ def test_standin_wall_original_is_readable_by_check_with_a_short_list():
     row = figures_row("original", data["plan"])
     assert (row["pieces"], row["slabs"], row["outside_usable"]) == (60, 18, 0)
     # Ours is no worse than the drawn plan on the same rules.
-    ours = figures_row("ours", _plan(without_positions(bench, keep_locked=False))[0])
+    ours = figures_row("ours", _plan(without_positions(bench, keep_locked=False), SOFT)[0])
     assert ours["slabs"] <= row["slabs"] and ours["clashes"] <= row["clashes"]
 
 
@@ -115,9 +142,15 @@ def test_real_wall_benchmark():
     bench = load_real(WALL_FILE)
     if bench is None:
         pytest.skip(f"{WALL_FILE.name} is not in the repo yet")
-    _wall_checks(bench, len(bench["pieces"]), len(bench["slabs"]))
+    best, _soft, fixed = _wall_checks(bench, 60, 18)
+    assert best["figures"]["slabs_used"] == 18
+    assert best["figures"]["parts_moved_aside"] == 0
+    # Lifting off: 51 to 53 of 60, by the user's own runs.
+    assert 51 <= fixed["figures"]["pieces_placed"] < 60
     if "plan" in bench:
         _wall_original_checks(bench)
+        data = _wall_original_checks(bench, LIFT)
+        assert data["check"]["passed"] is True, data["check"]["errors"]
 
 
 # ---------------------------------------------------------------------------
@@ -125,11 +158,11 @@ def test_real_wall_benchmark():
 # ---------------------------------------------------------------------------
 
 
-def _floor_checks(bench, n_pieces, slabs_offered):
+def _floor_checks(bench, n_pieces, slabs_offered, rules=None):
     """Keep the vein-locked pieces, place the others again."""
     body = without_positions(bench)
     body["slabs"] = body["slabs"][:slabs_offered]
-    best = _plan(body)[0]
+    best = _plan(body, rules)[0]
     locked = {p["code"]: p for p in bench["pieces"] if p.get("vein_locked")}
     for s in best["slabs"]:
         for p in s["pieces"]:
@@ -178,8 +211,21 @@ def test_real_floor_benchmark():
     if bench is None:
         pytest.skip(f"{FLOOR_FILE.name} is not in the repo yet")
     n = len(bench["slabs"])
-    best = _floor_checks(bench, len(bench["pieces"]), n)
-    assert not best["unplaced"], best["unplaced"]
+    best = _floor_checks(bench, len(bench["pieces"]), n, LIFT)
+    assert best["figures"]["pieces_placed"] == 27 and not best["unplaced"], best["unplaced"]
+    assert best["figures"]["run_out_clashes"] == 0
+    _stops_are_listed(best)
+    # Every line over 3200 mm is split in parts with a stone move.
+    f = best["figures"]
+    cuts = [c for s in best["slabs"] for c in s["cuts"]]
+    over = [c for c in cuts if c["machine_length_mm"] > 3200.01]
+    assert len(over) == f["cuts_over_machine_limit"]
+    assert all(c["parts"] and c["stone_moves"] >= 1 for c in over)
+    assert f["stone_moves"] == sum(c["stone_moves"] for c in cuts)
+    # The plan as drawn can be cut with lifting: two slabs used to come
+    # back with wrongly described cuts.
+    data = _check(bench, LIFT)
+    assert data["check"]["passed"] is True, data["check"]["errors"]
     # One slab fewer is tried and reported, never asserted either way.
-    fewer = _floor_checks(bench, len(bench["pieces"]), n - 1)
+    fewer = _floor_checks(bench, len(bench["pieces"]), n - 1, LIFT)
     print(f"\nfloor with {n - 1} slabs: {len(fewer['unplaced'])} piece(s) not placed")

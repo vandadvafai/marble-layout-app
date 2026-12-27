@@ -29,6 +29,7 @@ from tests.cut_plan_helpers import hand_plan, hcut, piece, slab, vcut
 
 RULES = CuttingRules()
 HARD = RULES.with_overrides({"run_out_mm": {"value": 100, "kind": "never_break"}})
+SOFT = RULES.with_overrides({"run_out_mm": {"value": 100, "kind": "prefer"}})
 MOVE = HARD.with_overrides({"pieces_can_be_moved_between_cuts": True})
 URL = "/api/v1/cut-plans"
 client = TestClient(app)
@@ -53,7 +54,7 @@ def test_run_out_kind_changes_the_plan():
     pcs = [piece("A", 990, 640, i, can_rotate=False) for i in range(1, 8)]
     pcs += [piece("B", 990, 500, i, can_rotate=False) for i in range(1, 3)]
     no_allowance = {"outside_usable_free_mm": 0}
-    prefer = suggest_cut_plans([slab()], pcs, RULES.with_overrides(no_allowance))
+    prefer = suggest_cut_plans([slab()], pcs, SOFT.with_overrides(no_allowance))
     hard = suggest_cut_plans([slab()], pcs, HARD.with_overrides(no_allowance))
     _all_pass(prefer)
     _all_pass(hard)
@@ -84,12 +85,16 @@ def test_moving_pieces_between_cuts_lets_the_planner_pack_tight_under_a_hard_run
     assert all(o.figures.pieces_not_placed > 0 for o in fixed)
     best = moved[0]
     assert best.figures.pieces_not_placed == 0 and best.figures.run_out_clashes == 0
-    cuts = best.slabs[0].cuts
-    # Every cut runs right through the part it lies in: nothing stops
-    # inside stone that is still attached.
-    assert all(c.edge_to_edge or c.through_part for c in cuts)
-    assert not any(c.stops_inside_slab for c in cuts)
-    assert best.figures.cuts_stopping_inside == 0
+    # One stop is enough, and it is listed: which pieces, after which cut.
+    (plan,) = best.slabs
+    assert best.objective == "with_lifting" and best.lifting
+    assert best.figures.lifting_stops == plan.lifting_stops == 1
+    assert best.figures.parts_moved_aside == 0
+    (step,) = plan.lifting_steps
+    assert step.action == "lift_piece" and step.pieces
+    assert 1 <= step.after_cut < len(plan.cuts)
+    # No cut is described as running through a separated part.
+    assert not any(c.through_part for c in plan.cuts)
 
 
 def test_moving_pieces_between_cuts_still_counts_a_cut_that_cannot_run_through():
@@ -598,17 +603,21 @@ def _random_job(rng: random.Random):
     return slabs, pieces
 
 
-def test_500_random_jobs_with_every_step_2_rule_pass_the_independent_checker():
+@pytest.mark.parametrize("part", range(4))
+def test_500_random_jobs_with_every_step_2_rule_pass_the_independent_checker(part):
+    """The same 500 jobs, 125 per part, so that parts can run side by side."""
     rng = random.Random(20261226)
     cleared = ("ok_to_cut", "cracked_ok", "checked_ok")
-    rule_sets = [RULES, HARD, MOVE,
-                 RULES.with_overrides({"pieces_can_be_moved_between_cuts": True})]
+    rule_sets = [SOFT, HARD, MOVE,
+                 SOFT.with_overrides({"pieces_can_be_moved_between_cuts": True})]
     seen = {"approval": 0, "locked_moved": 0, "polygon": 0, "ask": 0, "unsure": 0,
             "outline": 0, "group": 0, "allowance": 0}
     for n in range(500):
         slabs, pieces = _random_job(rng)
         rules = rule_sets[n % 4]
         pattern = rng.choice(["random", "vein_matched", "fixed"])
+        if n // 125 != part:
+            continue
         options = suggest_cut_plans(slabs, pieces, rules, pattern=pattern)
         assert 1 <= len(options) <= 3
         by_id = {s.slab_id: s for s in slabs}
@@ -668,7 +677,7 @@ def test_twenty_slabs_sixty_pieces_stay_under_ten_seconds():
     pcs = [piece(f"TP-{i:02d}", float(rng.choice([600, 800, 1000, 1200, 1500])),
                  float(rng.choice([300, 400, 500, 600])),
                  required_group=rng.choice([None, "a", "b"])) for i in range(60)]
-    for rules in (RULES, HARD, MOVE):
+    for rules in (SOFT, HARD, MOVE):
         start = time.perf_counter()
         options = suggest_cut_plans(slabs, pcs, rules)
         assert time.perf_counter() - start < 10.0

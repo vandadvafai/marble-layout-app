@@ -47,6 +47,8 @@ class SlabSpec:
     thickness_mm: Optional[float] = None
     ownership: str = "company"
     material: str = "other"
+    # True = dense stone (black granite). None = not known.
+    dense: Optional[bool] = None
     finish: str = ""
     defects: tuple[DefectSpec, ...] = ()
     status: Optional[str] = None
