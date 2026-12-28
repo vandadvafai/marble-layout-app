@@ -26,9 +26,11 @@ DefectAction = Literal["avoid", "show", "ask"]
 OffcutClass = Literal["keep_as_stock", "return_to_customer", "sample", "discard"]
 Objective = Literal[
     "least_waste", "largest_offcut", "fewest_cuts", "with_approval",
-    "with_lifting", "with_moved_part",
+    "with_lifting", "two_stage",
 ]
 LiftAction = Literal["lift_piece", "move_part"]
+How = Literal["machine_vacuum", "by_hand"]
+Vacuum = Literal["yes", "no", "unknown"]
 Language = Literal["fa", "en"]
 SlabStatus = Literal["ok_to_cut", "cracked_ok", "checked_ok", "not_cleared"]
 Pattern = Literal["random", "fixed", "vein_matched", "bookmatch"]
@@ -82,6 +84,11 @@ class SlabIn(_In):
     # known, and the stricter minimum width is used.
     dense: Optional[bool] = None
     finish: str = ""
+    # Can the machine vacuum hold this surface? "no" = it is never used on
+    # this slab. "unknown" or left out = the finish decides (rule
+    # vacuum_by_finish); if that does not know either, one plan with the
+    # vacuum (marked "check that the vacuum grips") and one without it.
+    vacuum_ok: Optional[Vacuum] = None
     defects: list[DefectIn] = Field(default_factory=list)
     # A slab with status "not_cleared", or with no status, is never used.
     status: Optional[SlabStatus] = None
@@ -173,20 +180,41 @@ class CutPart(_Out):
     length_mm: float   # on the stone
 
 
+class LiftedPiece(_Out):
+    """One thing that is moved at a stop, and how."""
+
+    # None = an unfinished part of the slab.
+    piece: Optional[str] = None
+    how: How = "machine_vacuum"
+    length_mm: float
+    width_mm: float
+    # None = the slab was sent without a thickness; it is never guessed.
+    weight_kg: Optional[float] = None
+    # "Large piece, check the vacuum".
+    large_piece: bool = False
+    # Lifted by hand and the weight is not known: weigh or measure first.
+    check_weight: bool = False
+
+
 class LiftingStep(_Out):
     """STOP: the operator stops the blade after cut ``after_cut`` and
     lifts something out of the way before going on."""
 
     stop: int                       # 1, 2, 3 ... on this slab
     after_cut: int
-    # "lift_piece" = lift finished pieces, already cut free on all sides.
-    # "move_part"  = no piece in the way is finished yet: move a separated
-    #                part of the slab, with these pieces in it, aside. They
-    #                are cut there afterwards.
+    # "lift_piece" = finished pieces, already cut free on all sides, are
+    #                lifted out: with the machine vacuum, or by hand.
+    # "move_part"  = an unfinished part of the slab is moved aside with the
+    #                machine vacuum, and cut there. Never by hand.
     action: LiftAction = "lift_piece"
     pieces: list[str] = Field(default_factory=list)
-    # move_part: the cut that separates the part.
+    # How each of these is moved, its size and its weight. For a part:
+    # one entry, the part.
+    lifted: list[LiftedPiece] = Field(default_factory=list)
+    # move_part: the cut that separates the part, and where the part was:
+    # [left, bottom, right, top] in mm.
     along_cut: Optional[int] = None
+    part_mm: Optional[tuple[float, float, float, float]] = None
     # The cuts that need the room.
     makes_room_for: list[int] = Field(default_factory=list)
     text: str = ""
@@ -201,8 +229,7 @@ class Cut(_Out):
     length_mm: float
     blade_width_mm: float
     edge_to_edge: bool = False
-    # Only after a "move_part" step: the cut runs right through the part
-    # it is cutting, which was moved away from the rest of the slab.
+    # Only after a "move_part" stop: the cut runs right through its part.
     through_part: bool = False
     stops_inside_slab: bool = False
     shared: bool = False
@@ -216,6 +243,24 @@ class Cut(_Out):
     # between two parts. Empty = cut in one go.
     parts: list[CutPart] = Field(default_factory=list)
     stone_moves: int = 0
+
+
+class HandCut(_Out):
+    """Second stage of a two-stage plan: after the saw, a worker cuts one
+    side of a piece to size. The line is the finished edge of the piece;
+    beyond it lies at least ``extra_mm`` of stone, which is waste."""
+
+    number: int                     # 1, 2, 3 ... on this slab
+    orientation: Literal["horizontal", "vertical"]
+    start_mm: tuple[float, float]
+    end_mm: tuple[float, float]
+    length_mm: float
+    extra_mm: float
+    piece: str
+    side: Literal["left", "right", "bottom", "top"]
+    # The finished size of the piece, as placed.
+    piece_length_mm: float
+    piece_width_mm: float
 
 
 class OffcutOut(_Out):
@@ -260,11 +305,24 @@ class SlabPlan(_Out):
     # In the suggested order. The operator may change it or skip a line,
     # but nothing planned after a STOP may be cut before it.
     cuts: list[Cut] = Field(default_factory=list)
+    # Two-stage slab: the cuts above are all the saw does, without lifting
+    # and without clashes. These are made by hand afterwards.
+    two_stage: bool = False
+    hand_cuts: list[HandCut] = Field(default_factory=list)
     lifting_steps: list[LiftingStep] = Field(default_factory=list)
+    # Stops at which something is lifted or moved aside.
     lifting_stops: int = 0
-    # True = an unfinished part has to be moved aside. The factory has not
-    # confirmed that it works that way: confirm with the factory first.
-    confirm_with_factory: bool = False
+    # Where the stone is moved for a long cut (hand vacuum) its position is
+    # lost: line up the cut again. True = the slab has vein-locked pieces:
+    # also match the vein with the neighbouring piece.
+    match_vein: bool = False
+    vacuum_ok: Vacuum = "unknown"
+    thickness_mm: Optional[float] = None
+    # True = the machine vacuum is used and nobody knows whether it grips
+    # this surface: check that the vacuum grips.
+    check_vacuum_grips: bool = False
+    # True = the machine vacuum is used on a porous surface (leather).
+    porous_surface: bool = False
     stone_moves: int = 0
     offcuts: list[OffcutOut] = Field(default_factory=list)
     defects: list[DefectOut] = Field(default_factory=list)
@@ -325,8 +383,15 @@ class OptionFigures(_Out):
     pieces_needing_approval: int = 0
     slabs_needing_approval: int = 0
     lifting_stops: int = 0
-    # Of these, stops at which an unfinished part is moved aside.
+    # Of what is moved at the stops: finished pieces lifted by hand, and
+    # unfinished parts moved aside with the machine vacuum.
+    pieces_lifted_by_hand: int = 0
     parts_moved_aside: int = 0
+    # The biggest and the heaviest thing that is lifted.
+    largest_lift_m2: float = 0.0
+    heaviest_lift_kg: Optional[float] = None
+    # Cuts made by hand after the saw.
+    hand_cuts: int = 0
     stone_moves: int = 0
     cuts_near_machine_limit: int = 0
     cuts_over_machine_limit: int = 0
@@ -347,10 +412,18 @@ class PlanOption(_Out):
     lifting: bool = False
     # Why an option with lifting is offered ("places 9 more pieces", ...).
     lifting_reason: str = ""
-    # True = the plan needs a "move_part" step, which the factory has not
-    # confirmed. The best plan without it is always offered as well, first.
-    confirm_with_factory: bool = False
-    confirm_reason: str = ""
+    # True = on at least one slab the pieces are finished by hand.
+    two_stage: bool = False
+    two_stage_reason: str = ""
+    # What has to be checked at the stops, on any slab: see SlabPlan and
+    # LiftedPiece. vacuum_reason says it in words.
+    check_vacuum_grips: bool = False
+    porous_surface: bool = False
+    large_piece: bool = False
+    check_weight: bool = False
+    vacuum_reason: str = ""
+    # True = the stone is moved on a slab with vein-locked pieces.
+    match_vein: bool = False
     figures: OptionFigures = Field(default_factory=OptionFigures)
     slabs: list[SlabPlan] = Field(default_factory=list)
     unplaced: list[UnplacedPiece] = Field(default_factory=list)

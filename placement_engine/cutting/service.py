@@ -41,11 +41,12 @@ from placement_engine.cutting.shapes import (
 )
 from placement_engine.cutting.spread import spread_for_blade
 from placement_engine.cutting.suggest import (
-    CONFIRM,
     PatternNotSupported,
+    Ways,
     _SlabGeo,
     build_slab_plan,
     option_figures,
+    option_marks,
     suggest_cut_plans,
 )
 from placement_engine.cutting.units import job_from_request
@@ -68,8 +69,16 @@ NOTES = [
     "A plan with lifting is only offered when "
     "pieces_can_be_moved_between_cuts is true, and when it places more "
     "pieces or saves a slab. Its stops are in lifting_steps.",
-    "A plan marked confirm_with_factory moves an unfinished part aside: "
-    "confirm with the factory first. The best plan without it comes before it.",
+    "Each stop says how the piece is moved: with the machine vacuum, or by "
+    "hand when it is finished, small and light enough. An unfinished part is "
+    "only ever moved with the machine vacuum. vacuum_reason says what to "
+    "check first.",
+    "In a two-stage plan the saw makes its cuts first, without lifting. The "
+    "sides in hand_cuts are finished by hand afterwards; the extra stone "
+    "beside them is waste.",
+    "For a cut over cut_length_max_mm the stone is moved with the hand "
+    "vacuum and its position is lost: line up the cut again. match_vein: "
+    "also match the vein with the neighbouring piece.",
     "A piece may reach up to outside_usable_free_mm past the usable "
     "rectangle on each side without approval. Anything marked "
     "needs_approval is offered only when it saves a slab or places a piece "
@@ -132,7 +141,7 @@ def plan(request: CutPlanRequest) -> CutPlanResponse:
     )
 
 
-def _normalise_plan(job: Job, raw: dict[str, Any]) -> dict[str, Any]:
+def _normalise_plan(job: Job, raw: dict[str, Any], rules: CuttingRules) -> dict[str, Any]:
     """Fill in what a plan drawn by hand leaves out, from the request:
     slab sizes, piece instance numbers, piece sizes (from the requested
     size and the rotation), outlines and flags. Nothing that is given is
@@ -159,6 +168,8 @@ def _normalise_plan(job: Job, raw: dict[str, Any]) -> dict[str, Any]:
             for name in ("serial", "ownership", "material", "dense", "status",
                          "slab_group", "plus_mark", "size_confirmed"):
                 sp.setdefault(name, getattr(spec, name))
+            sp.setdefault("thickness_mm", spec.thickness_mm)
+            sp.setdefault("vacuum_ok", rules.vacuum_for(spec.vacuum_ok, spec.finish))
             sp.setdefault("needs_approval", not spec.size_confirmed)
             if spec.outline:
                 sp.setdefault("stone_outline_mm", [list(pt) for pt in spec.outline])
@@ -201,8 +212,8 @@ def _normalise_plan(job: Job, raw: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def _parse_plan(job: Job, raw: dict[str, Any]) -> PlanOption:
-    data = _normalise_plan(job, raw)
+def _parse_plan(job: Job, raw: dict[str, Any], rules: CuttingRules) -> PlanOption:
+    data = _normalise_plan(job, raw, rules)
     data.setdefault("objective", "least_waste")
     # The engine never approves a plan, and never passes an approval on.
     data["approved"] = False
@@ -325,6 +336,12 @@ def _recompute(
         }
         rebuilt, problems = build_slab_plan(
             spec, placed, rules, POLICY_THROUGH, moves=moves, allow_partial=True,
+            ways=Ways(
+                lift=rules.may_move, by_hand=sp.two_stage or bool(sp.hand_cuts),
+                # A plan made without the vacuum stays one.
+                unsure=not sp.lifting_steps or any(
+                    q.how == "machine_vacuum" for st in sp.lifting_steps for q in st.lifted),
+            ),
         )
         derived.add(sp.slab_id)
         for needle, rule, words in _PROBLEM_KINDS:
@@ -352,7 +369,6 @@ def _recompute(
         "slabs": slabs_out,
         "figures": figures,
         "stays_inside_usable": figures.pieces_outside_usable == 0,
-        "lifting": figures.lifting_stops > 0,
         "needs_approval": (
             figures.pieces_needing_approval > 0 or figures.slabs_needing_approval > 0
         ),
@@ -360,35 +376,32 @@ def _recompute(
     }), derived, issues
 
 
-def _mark_moved_parts(option: PlanOption) -> PlanOption:
-    """A plan that moves an unfinished part aside always carries the mark
-    "confirm with the factory", also when it was sent without it."""
-    slabs = [
-        sp.model_copy(update={"confirm_with_factory": any(
-            st.action == "move_part" for st in sp.lifting_steps)})
-        for sp in option.slabs
-    ]
-    times = sum(st.action == "move_part" for sp in slabs for st in sp.lifting_steps)
-    return option.model_copy(update={
-        "slabs": slabs, "confirm_with_factory": times > 0,
-        "confirm_reason": (option.confirm_reason or (
-            f"{CONFIRM}: an unfinished part has to be moved aside {times} time(s)."
-        )) if times else "",
-    })
+def _mark(option: PlanOption) -> PlanOption:
+    """What has to be confirmed or checked is always marked, also when a
+    plan was sent without the marks."""
+    slabs = []
+    for sp in option.slabs:
+        locked = any(p.vein_locked for p in sp.pieces)
+        slabs.append(sp.model_copy(update={
+            "match_vein": locked and any(c.stone_moves for c in sp.cuts),
+            "check_vacuum_grips": sp.vacuum_ok == "unknown" and any(
+                q.how == "machine_vacuum" for st in sp.lifting_steps for q in st.lifted),
+        }))
+    return option.model_copy(update={"slabs": slabs, **option_marks(slabs)})
 
 
 def _checked(
     job: Job, rules: CuttingRules, raw_plan: dict[str, Any], recompute: bool,
     spread: bool = True,
 ) -> tuple[PlanOption, bool, list[MovedPiece]]:
-    option = _parse_plan(job, raw_plan)
+    option = _parse_plan(job, raw_plan, rules)
     moved: list[MovedPiece] = []
     issues: list[CheckIssue] = []
     touched: set[str] = set()
     if spread:
         option, moved, issues, touched = _spread(job, rules, option)
     option, derived, cut_issues = _recompute(job, rules, option, recompute, touched)
-    option = _mark_moved_parts(option)
+    option = _mark(option)
     report = checker.check_plan(
         job.slabs, job.pieces, rules, option, pattern=job.pattern,
     )

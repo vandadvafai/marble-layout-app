@@ -44,6 +44,9 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
+from shapely.geometry import box as _box
+from shapely.ops import unary_union
+
 EPS = 1e-6
 _KEY_DECIMALS = 3
 
@@ -179,8 +182,8 @@ class LiftStep:
     after: int
     action: str                      # "lift_piece" or "move_part"
     pieces: list[int]                # indexes into rects
-    blockers: list[int] = field(default_factory=list)
     along: Optional[int] = None      # move_part: index of the separating cut
+    stone: Optional[Frame] = None    # move_part: the stone that is moved
 
 
 LIFT_PIECE = "lift_piece"
@@ -452,6 +455,8 @@ def derive_cuts(
 
 # How many ways of moving parts aside are tried for one slab.
 _MAX_SEARCH = 60
+# Stone that hangs on by less than twice this is loose.
+_NECK = 0.05
 
 
 @dataclass
@@ -478,13 +483,18 @@ class _Lifting:
 
     Sometimes no piece in the way is free yet: two halves of a slab whose
     cuts run into each other. Only then a separated PART of the slab, with
-    pieces still to be cut in it, is moved aside.
+    pieces still to be cut in it, is moved aside: with the machine vacuum,
+    so it has to be one piece of stone within ``part_size`` (its smallest
+    and its longest side). ``None`` = no part is ever moved.
     """
 
     def __init__(self, frame: Frame, rects: Sequence[Rect], blade: float,
                  run_out: float, blockers: Sequence[Rect],
-                 limits: Optional[CutLimits], may_move_parts: bool = True) -> None:
-        self.may_move_parts = may_move_parts
+                 limits: Optional[CutLimits],
+                 liftable: Optional[Callable[[int], bool]] = None,
+                 part_size: Optional[tuple[float, float]] = None) -> None:
+        self.liftable = liftable or (lambda _i: True)
+        self.part_size = part_size
         self.frame, self.rects, self.blade = frame, rects, blade
         self.run_out, self.blockers, self.limits = run_out, blockers, limits
         self.sides: list[_Side] = []
@@ -551,12 +561,16 @@ class _Lifting:
                 else:
                     phase[n] = k
             if not waiting:
-                cost = (long_moves, parts_moved, len(stops))
+                if parts_moved and not self._parts_ok(phase, stops, places):
+                    return None, phase, stops, places
+                joined = sum(1 for stop in stops if stop.get("joined"))
+                cost = (long_moves, len(stops) - joined, parts_moved)
                 return cost, phase, stops, places
             unfinished = {self.sides[n].piece for n, _, _ in waiting} | set(self.too_close)
             lift = sorted({
                 j for _, pieces, solid in waiting
-                if not solid and not (set(pieces) & unfinished) for j in pieces
+                if not solid and not (set(pieces) & unfinished)
+                and all(self.liftable(j) for j in pieces) for j in pieces
             })
             if not lift:
                 break
@@ -566,7 +580,7 @@ class _Lifting:
         # Nothing in the way is cut free yet: move a part aside.
         stuck = (None, phase, stops, places)
         best = None
-        if self.may_move_parts and self.nodes < _MAX_SEARCH:
+        if self.part_size is not None and self.nodes < _MAX_SEARCH:
             for choice in self._separations(where, waiting):
                 part_no, orient, lo, halves, moves = choice
                 parts = list(where[0])
@@ -576,23 +590,61 @@ class _Lifting:
                     [j for j, h in enumerate(after[1]) if h == part_no + s and j not in lifted]
                     for s in (0, 1)
                 ]
-                small = min((0, 1), key=lambda s: (
+                for small in sorted((0, 1), key=lambda s: (
                     len(inside[s]), sum(self.rects[j][2] * self.rects[j][3] for j in inside[s]), s,
-                ))
-                got = self._search(
-                    phase,
-                    stops + [{
-                        "action": MOVE_PART, "pieces": inside[small],
-                        "blockers": [j for j, h in enumerate(after[2]) if h == part_no + small],
-                        "band": (orient, lo), "part": where[0][part_no],
-                    }],
-                    places + [after], lifted, long_moves + moves, parts_moved + 1,
-                )
-                if got[0] is not None and (best is None or got[0] < best[0]):
-                    best = got
-                if self.nodes >= _MAX_SEARCH:
-                    break
+                )):
+                    if self.nodes >= _MAX_SEARCH:
+                        break
+                    half = halves[small]
+                    if (min(half[2] - half[0], half[3] - half[1]) < self.part_size[0] - EPS
+                            or part_no + small in after[2]):
+                        continue
+                    # What is already loose in it is lifted out first.
+                    loose = [j for j in inside[small] if j not in unfinished]
+                    held = [j for j in inside[small] if j in unfinished]
+                    if not held or not all(self.liftable(j) for j in loose):
+                        continue
+                    first = [{"action": LIFT_PIECE, "pieces": loose}] if loose else []
+                    got = self._search(
+                        phase,
+                        stops + first + [{
+                            "action": MOVE_PART, "pieces": held, "joined": bool(first),
+                            "band": (orient, lo), "part": where[0][part_no], "half": half,
+                        }],
+                        places + [where] * len(first) + [after],
+                        lifted | set(loose), long_moves + moves, parts_moved + 1,
+                    )
+                    if got[0] is not None and (best is None or got[0] < best[0]):
+                        best = got
         return best or stuck
+
+    def _parts_ok(self, phase, stops, places) -> bool:
+        _cuts, steps = self.lines(phase, stops, places)
+        for step in steps:
+            if step.action != MOVE_PART:
+                continue
+            if step.stone is None:
+                return False
+            w, h = step.stone[2] - step.stone[0], step.stone[3] - step.stone[1]
+            if min(w, h) < self.part_size[0] - EPS or max(w, h) > self.part_size[1] + EPS:
+                return False
+        return True
+
+    def _stone(self, half: Frame, cuts, lifted, pieces) -> Optional[Frame]:
+        """The stone around ``pieces`` after these cuts, or ``None`` when
+        they do not all hang together in one piece."""
+        gone = [_box(x, y, x + w, y + h) for x, y, w, h in (
+            *(c.kerf_rect() for c in cuts), *(self.rects[j] for j in lifted))]
+        rest = _box(*half).difference(unary_union(gone)).buffer(-_NECK, join_style=2)
+        for lump in getattr(rest, "geoms", [rest]):
+            hits = [lump.intersects(_box(x + 1, y + 1, x + w - 1, y + h - 1))
+                    for x, y, w, h in (self.rects[j] for j in pieces)]
+            if any(hits):
+                if not all(hits):
+                    return None
+                a, b, c, d = lump.bounds
+                return (a - _NECK, b - _NECK, c + _NECK, d + _NECK)
+        return None
 
     def _separations(self, where, waiting):
         """Lines that run clear through a part and part a waiting cut from
@@ -738,7 +790,10 @@ class _Lifting:
                     lifted.update(stop["pieces"])
                 steps.append(LiftStep(
                     after=len(cuts), action=stop["action"], pieces=list(stop["pieces"]),
-                    blockers=list(stop.get("blockers", ())),
+                    stone=(
+                        self._stone(stop["half"], cuts, lifted, stop["pieces"])
+                        if stop["action"] == MOVE_PART else None
+                    ),
                     along=(
                         next(n for n, c in enumerate(cuts) if c is line_of[k])
                         if stop["action"] == MOVE_PART else None
@@ -799,15 +854,18 @@ def derive_cuts_lifting(
     blockers: Sequence[Rect] = (),
     allow_partial: bool = False,
     limits: Optional[CutLimits] = None,
-    may_move_parts: bool = True,
+    liftable: Optional[Callable[[int], bool]] = None,
+    part_size: Optional[tuple[float, float]] = None,
 ) -> tuple[list[CutSeg], list[LiftStep], list[str]]:
     """Cuts for an operator who may stop the blade and lift a piece.
 
     A layout that can be cut without a stop gets none. Otherwise the cuts
     come back in order with the fewest stops, and the steps say what is
     lifted after which cut. Same meaning of ``problems``, ``run_out_hard``
-    and ``allow_partial`` as :func:`derive_cuts`. ``may_move_parts=False``:
-    only finished pieces are lifted, no unfinished part is moved aside.
+    and ``allow_partial`` as :func:`derive_cuts`. ``liftable`` tells
+    whether a finished piece (its index in ``rects``) may be lifted;
+    ``part_size`` is the smallest and longest side of an unfinished part
+    that may be moved aside (``None`` = never).
     """
     plain, problems = derive_cuts(
         frame, rects, blade, run_out, policy, max_cut_length, True, blockers,
@@ -815,7 +873,7 @@ def derive_cuts_lifting(
     )
     if not problems:
         return plain, [], []
-    job = _Lifting(frame, rects, blade, run_out, blockers, limits, may_move_parts)
+    job = _Lifting(frame, rects, blade, run_out, blockers, limits, liftable, part_size)
     problems = [
         f"piece #{i} has a neighbour closer than the blade width "
         f"({blade:g} mm) along one side" for i in job.too_close

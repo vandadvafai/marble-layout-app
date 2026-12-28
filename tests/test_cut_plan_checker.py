@@ -145,8 +145,8 @@ def _lift(after, *pieces, stop=1, room=()):
     return LiftingStep(stop=stop, after_cut=after, pieces=list(pieces), makes_room_for=list(room))
 
 
-def _aside(after, along, *pieces, stop=1, room=()):
-    return LiftingStep(stop=stop, after_cut=after, action="move_part", along_cut=along,
+def _aside(after, along, *pieces, stop=1, room=(), part=(0, 523.5, 3000, 2000)):
+    return LiftingStep(stop=stop, after_cut=after, action="move_part", along_cut=along, part_mm=part,
                        pieces=list(pieces), makes_room_for=list(room))
 
 
@@ -216,10 +216,16 @@ def test_a_part_moved_aside_is_replayed_and_has_to_be_really_separated():
     steps = [_aside(1, 1, "C#1", room=[2, 3]), _lift(3, "B#1", stop=2, room=[4])]
     good = check(cuts, lifting=steps)
     assert good.passed, [e.message for e in good.errors]
-    # The mark "confirm with the factory" may not be left off.
-    quiet = hand_plan(SLAB, placed, cuts, lifting=steps)
-    quiet.confirm_with_factory = quiet.slabs[0].confirm_with_factory = False
-    assert "lifting_steps" in _rules_hit(checker.check_plan([SLAB], [A, b, c], LIFT, quiet))
+    # A part is never moved by hand, nor when the vacuum cannot hold it.
+    by_hand = hand_plan(SLAB, placed, cuts, lifting=steps)
+    by_hand.slabs[0].lifting_steps[0].lifted[0].how = "by_hand"
+    assert "vacuum" in _rules_hit(checker.check_plan([SLAB], [A, b, c], LIFT, by_hand))
+    short = LIFT.with_overrides({"vacuum_max_long_side_mm": 2900})
+    assert "vacuum" in _rules_hit(checker.check_plan(
+        [SLAB], [A, b, c], short, hand_plan(SLAB, placed, cuts, lifting=steps)))
+    # The stated place of the part has to be the real one.
+    wrong = [_aside(1, 1, "C#1", room=[2, 3], part=(0, 523.5, 2000, 2000)), steps[1]]
+    assert "vacuum" in _rules_hit(check(cuts, lifting=wrong))
     # Without the stops nothing runs through anything.
     fixed = [cut.model_copy(update={
         "through_part": False, "stops_inside_slab": not cut.edge_to_edge}) for cut in cuts]

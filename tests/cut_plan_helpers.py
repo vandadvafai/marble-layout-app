@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 from placement_engine.cutting.plan_models import (
-    Cut, OptionFigures, PlacedPiece, PlanOption, SlabPlan,
+    Cut, LiftedPiece, OptionFigures, PlacedPiece, PlanOption, SlabPlan,
 )
 from placement_engine.cutting.plan_types import PieceSpec, SlabSpec
+from placement_engine.cutting.rules import CuttingRules
 
 BLADE = 3.5
 
@@ -43,6 +44,30 @@ def vcut(order, band_lo, y1, y2, slab_width=2000.0, blade=BLADE, shared=False,
                shared=shared)
 
 
+RULES = CuttingRules()
+
+
+def _moved(step, spec, pieces):
+    """Fill in how a stop moves its pieces, unless the test says so."""
+    if step.lifted:
+        return step
+    if step.action == "move_part":
+        x0, y0, x1, y1 = step.part_mm or (0, 0, 0, 0)
+        sizes = [(None, x1 - x0, y1 - y0)]
+    else:
+        at = {f"{p.code}#{p.instance}": p for p in pieces}
+        sizes = [(k, at[k].length_mm, at[k].width_mm) for k in step.pieces if k in at]
+    lifted = []
+    for name, a, b in sizes:
+        hand = name is not None and min(a, b) < 300
+        kg = RULES.weight_kg(a, b, spec.thickness_mm)
+        lifted.append(LiftedPiece(
+            piece=name, how="by_hand" if hand else "machine_vacuum", length_mm=a, width_mm=b,
+            weight_kg=kg, check_weight=hand and kg is None,
+            large_piece=not hand and (max(a, b) > 1550 or min(a, b) > 1420)))
+    return step.model_copy(update={"lifted": lifted})
+
+
 def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
               trim=0.0, lifting=()) -> PlanOption:
     """Build a plan by hand: ``placed`` is ``[(PieceSpec, x, y, rot)]``.
@@ -73,6 +98,10 @@ def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
     area = spec.length_mm * spec.width_mm
     lifts = len({st.after_cut for st in lifting})
     asides = sum(st.action == "move_part" for st in lifting)
+    lifting = [_moved(st, spec, pieces) for st in lifting]
+    moved = [q for st in lifting for q in st.lifted]
+    vacuum = RULES.vacuum_for(spec.vacuum_ok, spec.finish)
+    grips = vacuum == "unknown" and any(q.how == "machine_vacuum" for q in moved)
     shared = sum(1 for c in cuts if c.shared)
     stops = sum(1 for c in cuts if c.stops_inside_slab)
     n_out = sum(1 for p in pieces if p.outside_usable_mm > 0)
@@ -88,17 +117,25 @@ def hand_plan(spec: SlabSpec, placed, cuts, unplaced=(), clashes=0, outside=(),
                   cuts_stopping_inside=stops, run_out_clashes=clashes,
                   pieces_outside_usable=n_out,
                   lifting_steps=list(lifting), lifting_stops=lifts,
-                  confirm_with_factory=asides > 0)
+                  vacuum_ok=vacuum, check_vacuum_grips=grips,
+                  thickness_mm=spec.thickness_mm)
     return PlanOption(
         objective="least_waste", slabs=[sp], unplaced=list(unplaced),
         stays_inside_usable=n_out == 0, lifting=lifts > 0,
-        confirm_with_factory=asides > 0,
+        check_vacuum_grips=grips,
+        large_piece=any(q.large_piece for q in moved),
+        check_weight=any(q.check_weight for q in moved),
         needs_approval=n_app > 0 or not spec.size_confirmed,
         figures=OptionFigures(pieces_placed=len(pieces), pieces_not_placed=len(unplaced),
                               slabs_used=1, cuts=len(cuts), shared_cuts=shared,
                               cuts_stopping_inside=stops, run_out_clashes=clashes,
                               pieces_outside_usable=n_out, lifting_stops=lifts,
                               parts_moved_aside=asides,
+                              pieces_lifted_by_hand=sum(q.how == "by_hand" for q in moved),
+                              largest_lift_m2=round(max(
+                                  (q.length_mm * q.width_mm / 1e6 for q in moved), default=0), 4),
+                              heaviest_lift_kg=max(
+                                  (q.weight_kg for q in moved if q.weight_kg), default=None),
                               pieces_needing_approval=n_app,
                               slabs_needing_approval=0 if spec.size_confirmed else 1),
     )

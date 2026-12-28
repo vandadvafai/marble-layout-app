@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 RuleKind = Literal["never_break", "prefer"]
 RuleStatus = Literal["confirmed", "unconfirmed"]
 
-CUTTING_RULES_VERSION = "5"
+CUTTING_RULES_VERSION = "7"
 
 # The factory's cutting blades. Any other width can be sent, but is then
 # marked unconfirmed.
@@ -64,6 +64,22 @@ class OptionalLengthRule(_Rule):
 class SwitchRule(_Rule):
     value: bool
     unit: str = "yes/no"
+
+
+VacuumAnswer = Literal["yes", "no", "unknown"]
+
+
+class VacuumByFinishRule(_Rule):
+    """Can the vacuum hold a slab with this finish? Capitals, spaces and
+    dashes do not matter. A finish that is not listed is unknown."""
+
+    value: dict[str, VacuumAnswer]
+    unit: str = "yes/no/unknown per finish"
+
+
+class FinishListRule(_Rule):
+    value: list[str]
+    unit: str = "finishes"
 
 
 class SizeRule(_Rule):
@@ -163,11 +179,75 @@ class CuttingRules(BaseModel):
         value=False, kind="never_break", status="confirmed",
         note=(
             "The factory can do this: the operator stops the blade, lifts a "
-            "piece that is already cut free, and continues. False: only "
+            "piece that is already cut free with the vacuum, moves it as far "
+            "as the run-out, and continues. Only on slabs the vacuum can "
+            "hold (vacuum_ok). False: only "
             "plans without lifting are offered. True: a plan with lifting "
             "is offered as well, when it places more pieces or saves a "
             "slab. Every stop is listed in lifting_steps. Off by default so "
             "that nobody receives a plan with stops without asking for it."
+        ),
+    )
+    vacuum_by_finish: VacuumByFinishRule = VacuumByFinishRule(
+        value={
+            "Polished": "yes", "Honed": "yes", "Hydro": "yes",
+            "Leather": "yes", "Linear": "yes", "Rock": "no", "Super Rock": "no",
+        },
+        kind="never_break", status="confirmed",
+        note=(
+            "The machine vacuum needs a smooth surface; it keeps the position "
+            "of the stone. Any other finish is unknown. A slab's own "
+            "vacuum_ok goes before this list, except that a finish with 'no' "
+            "is never lifted with it."
+        ),
+    )
+    vacuum_min_short_side_mm: LengthRule = LengthRule(
+        value=300.0, kind="never_break", status="confirmed",
+        note="Machine vacuum: the smallest side it can hold.",
+    )
+    vacuum_max_long_side_mm: LengthRule = LengthRule(
+        value=3000.0, kind="never_break", status="confirmed",
+        note="Machine vacuum: the longest side it can hold. Never a whole slab.",
+    )
+    vacuum_large_piece_mm: SizeRule = SizeRule(
+        value=(1550.0, 1420.0), kind="prefer", status="confirmed",
+        note="Anything larger is marked 'large piece, check the vacuum'.",
+    )
+    porous_finishes: FinishListRule = FinishListRule(
+        value=["Leather"], kind="prefer", status="confirmed",
+        note="Marked 'porous surface' at the vacuum; smaller pieces are preferred.",
+    )
+    hand_lift_max_kg: LengthRule = LengthRule(
+        value=50.0, unit="kg", kind="never_break", status="unconfirmed",
+        note=(
+            "By hand: only a finished piece, cut free on all sides, that is "
+            "too narrow for the vacuum or has a textured surface."
+        ),
+    )
+    thickness_if_unknown_mm: LengthRule = LengthRule(
+        value=30.0, kind="prefer", status="unconfirmed",
+        note=(
+            "For a slab sent without a thickness: only to decide whether a "
+            "piece is light enough to lift by hand. Never shown as a weight."
+        ),
+    )
+    stone_density_t_m3: LengthRule = LengthRule(
+        value=2.7, unit="t/m3", kind="prefer", status="confirmed",
+        note="For the weight of a lifted piece: length x width x thickness.",
+    )
+    two_stage_plans: SwitchRule = SwitchRule(
+        value=True, kind="never_break", status="confirmed",
+        note=(
+            "The saw cuts full strips, then workers cut the pieces to size by "
+            "hand. Offered when it places more pieces or saves a slab."
+        ),
+    )
+    hand_cut_extra_mm: LengthRule = LengthRule(
+        value=50.0, kind="never_break", status="confirmed",
+        note=(
+            "The least extra stone beside a piece on every side that is "
+            "finished by hand. It is waste. Two such sides facing each other "
+            "each need their own."
         ),
     )
     allow_rotation_90: SwitchRule = SwitchRule(
@@ -321,6 +401,56 @@ class CuttingRules(BaseModel):
         return free if cap is None else min(free, float(cap))
 
     @property
+    def hand_gap(self) -> float:
+        """The extra stone beside a side that is finished by hand."""
+        return max(float(self.hand_cut_extra_mm.value), self.blade)
+
+    @property
+    def may_finish_by_hand(self) -> bool:
+        """Two-stage plans exist to respect a hard run-out rule."""
+        return bool(self.two_stage_plans.value) and self.run_out_is_hard
+
+    def vacuum_for(self, vacuum_ok: Optional[str], finish: str) -> str:
+        """``yes``, ``no`` or ``unknown``: can the vacuum hold this slab?"""
+        listed = {
+            _plain_name(name): answer for name, answer in self.vacuum_by_finish.value.items()
+        }.get(_plain_name(finish), "unknown")
+        if "no" in (listed, vacuum_ok):
+            return "no"
+        return vacuum_ok if vacuum_ok in ("yes",) else listed
+
+    def weight_kg(self, length: float, width: float, thickness: Optional[float]) -> Optional[float]:
+        """Weight of a rectangle of stone; ``None`` without a thickness."""
+        if not thickness:
+            return None
+        return length * width * thickness * float(self.stone_density_t_m3.value) / 1e6
+
+    def vacuum_fits(self, length: float, width: float) -> bool:
+        """Within the size the machine vacuum can hold."""
+        return (
+            max(length, width) <= self.vacuum_max_long_side_mm.value + 1e-6
+            and min(length, width) >= self.vacuum_min_short_side_mm.value - 1e-6
+        )
+
+    def is_large(self, length: float, width: float) -> bool:
+        big, small = self.vacuum_large_piece_mm.value
+        return max(length, width) > big + 1e-6 or min(length, width) > small + 1e-6
+
+    def is_porous(self, finish: str) -> bool:
+        return _plain_name(finish) in {_plain_name(f) for f in self.porous_finishes.value}
+
+    def by_hand_ok(
+        self, length: float, width: float, thickness: Optional[float], vacuum: str,
+    ) -> bool:
+        """A FINISHED piece that may be lifted by hand. ``vacuum`` is the
+        answer of :meth:`vacuum_for`; anything but "yes" is textured."""
+        if vacuum == "yes" and min(length, width) >= self.vacuum_min_short_side_mm.value - 1e-6:
+            return False
+        weight = self.weight_kg(
+            length, width, thickness or float(self.thickness_if_unknown_mm.value))
+        return weight is not None and weight <= self.hand_lift_max_kg.value + 1e-6
+
+    @property
     def may_move(self) -> bool:
         return bool(self.pieces_can_be_moved_between_cuts.value)
 
@@ -408,13 +538,19 @@ class CuttingRules(BaseModel):
         return CuttingRules.model_validate(data)
 
 
+def _plain_name(name: str) -> str:
+    """"Super-Rock" and "super rock" are the same; "plain honed" is honed."""
+    name = "".join(ch for ch in (name or "").casefold() if ch.isalnum())
+    return name.removeprefix("plain") or name
+
+
 def _plain(v: Any) -> Any:
     return [_plain(x) for x in v] if isinstance(v, (list, tuple)) else v
 
 
 def _differs(a: Any, b: Any) -> bool:
     if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
-        return [float(v) for v in a] != [float(v) for v in b]
+        return _plain(a) != _plain(b)
     if isinstance(a, dict) and isinstance(b, dict):
         return any(_plain(b.get(k)) != _plain(v) for k, v in a.items())
     return a != b

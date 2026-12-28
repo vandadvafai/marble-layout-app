@@ -248,6 +248,7 @@ def slab_to_mm(slab: SlabIn, edge_trim_mm: float = 0.0) -> tuple[SlabSpec, list[
         material=slab.material,
         dense=slab.dense,
         finish=slab.finish,
+        vacuum_ok=slab.vacuum_ok,
         defects=tuple(defects),
         status=slab.status,
         slab_group=slab.slab_group,

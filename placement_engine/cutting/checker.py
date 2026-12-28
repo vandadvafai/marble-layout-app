@@ -38,6 +38,17 @@ Checks:
   only be lifted when the cuts made so far have freed all its sides, and
   a part can only be moved aside along a cut that really separates it.
   Nothing is ever assumed to have been moved without a step;
+* how things are moved: only finished, small, light pieces by hand; what
+  the machine vacuum moves (finished pieces, unfinished parts) is within
+  its sizes, hangs together in one piece, is never a whole slab and never
+  comes from a slab the vacuum cannot hold. Sizes, weights and the marks
+  that say what to check first are measured again;
+* two-stage slabs: no lifting, no clash, every side the saw leaves is cut
+  by hand, with the extra stone it needs beside it (clear of pieces, saw
+  cuts and the extra stone of other sides), and never on a vein-locked
+  piece;
+* stone moves on a slab with vein-locked pieces are marked "match the
+  vein";
 * the machine: how long each cut is on the real stone, whether it is
   marked near the limit, and whether a line that is too long is split
   into parts that can be cut, with the stone moves counted;
@@ -85,6 +96,9 @@ CHECKS = (
     "cuts_clear_of_pieces",
     "run_out_clear",
     "lifting_steps",
+    "vacuum",
+    "hand_cuts",
+    "match_vein",
     "cut_length",
     "edge_to_edge_claims",
     "offcuts",
@@ -327,6 +341,8 @@ class _Replay:
         self.parts: list[Box] = [frame]
         self.lifted: set[str] = set()
         self.made: list[_CutGeom] = []
+        # Per move_part step: the stone that is moved, as measured here.
+        self.stones: list[tuple] = []
 
     def _bad(self, message: str, pieces: Sequence[str] = ()) -> None:
         self.report.error("lifting_steps", f"Slab {self.sid!r}: {message}", self.sid, pieces)
@@ -418,6 +434,23 @@ class _Replay:
                 continue
             self.lifted.add(k)
 
+    def _stone(self, half: Box, names: set[str]) -> Optional[Box]:
+        """The outer size of the stone that holds these pieces once the
+        cuts so far are made; ``None`` when they do not hang together."""
+        stone = _shapely_box(*half)
+        for g in self.made:
+            stone = stone.difference(_shapely_box(*g.kerf()))
+        for k in self.lifted:
+            stone = stone.difference(self.shapes[k].geom)
+        # A hairline does not hold anything together.
+        lumps = [q for q in _parts(stone.buffer(-TOL, join_style=2)) if q.area > 1.0]
+        holding = [q for q in lumps if any(
+            q.intersection(self.shapes[k].geom).area > 1.0 for k in names)]
+        if len(holding) != 1:
+            return None
+        a, b, c, d = holding[0].bounds
+        return (a - TOL, b - TOL, c + TOL, d + TOL)
+
     def _move_part(self, step) -> None:
         line = next((g for g in self.made if g.cut.order == step.along_cut), None)
         if line is None:
@@ -443,6 +476,8 @@ class _Replay:
                           (line.band_hi, part[1], part[2], part[3])]
             if want not in (self.labels_in(halves[0]), self.labels_in(halves[1])):
                 continue
+            half = halves[0] if want == self.labels_in(halves[0]) else halves[1]
+            self.stones.append((step, self._stone(half, want)))
             self.parts.remove(part)
             self.parts.extend(halves)
             return
@@ -456,6 +491,7 @@ class _Replay:
 def replay(
     sid: str, frame: Box, shapes: Sequence[_Shape], cuts: Sequence[_CutGeom],
     steps: Sequence, allowed: bool, report: _Report,
+    stones: Optional[list] = None,
 ) -> int:
     """Replay the cuts with the stops between them. Returns how often the
     operator has to stop."""
@@ -476,7 +512,187 @@ def replay(
         run.cut(g)
         while waiting and waiting[0].after_cut <= g.cut.order:
             run.step(waiting.pop(0))
+    if stones is not None:
+        stones.extend(run.stones)
     return len({st.after_cut for st in steps})
+
+
+def _finish_name(name: str) -> str:
+    letters = "".join(c for c in name.lower() if c.isalnum())
+    return letters[5:] if letters.startswith("plain") and len(letters) > 5 else letters
+
+
+def _vacuum_answer(spec: SlabSpec, rules: CuttingRules) -> str:
+    """Can the vacuum hold this slab? A "no" from the slab or from the
+    finish list always counts; then a "yes" from the slab; then the list."""
+    listed = "unknown"
+    for name, answer in rules.vacuum_by_finish.value.items():
+        if _finish_name(name) == _finish_name(spec.finish or ""):
+            listed = answer
+    if spec.vacuum_ok == "no" or listed == "no":
+        return "no"
+    return "yes" if spec.vacuum_ok == "yes" else listed
+
+
+def _check_moving(
+    spec: SlabSpec, sp: SlabPlan, shapes: Sequence[_Shape], frame: Box,
+    stones: Sequence[tuple], rules: CuttingRules, report: _Report,
+) -> None:
+    """How every piece and part is moved at the stops, and its marks."""
+    sid = spec.slab_id
+    by_label = {s.label: s for s in shapes}
+    answer = _vacuum_answer(spec, rules)
+    small = rules.vacuum_min_short_side_mm.value
+    longest = rules.vacuum_max_long_side_mm.value
+    big = sorted(rules.vacuum_large_piece_mm.value)
+    porous = _finish_name(spec.finish or "") in {
+        _finish_name(f) for f in rules.porous_finishes.value}
+
+    def bad(message: str, pieces: Sequence[str] = ()) -> None:
+        report.error("vacuum", f"Slab {sid!r}: {message}", sid, pieces)
+
+    def mark(where: str, name: str, claimed: bool, real: bool, pieces=()) -> None:
+        if claimed != real:
+            bad(f"{where}: the mark {name} is {'missing' if real else 'not needed'}.", pieces)
+
+    if sp.vacuum_ok != answer:
+        bad(f"vacuum_ok is stated as {sp.vacuum_ok!r}; by the slab and its finish it is {answer!r}.")
+    used = False
+    for st in sp.lifting_steps:
+        where = f"stop {st.stop}"
+        aside = st.action == "move_part"
+        if [q.piece for q in st.lifted] != ([None] if aside else list(st.pieces)):
+            bad(f"{where} does not say of everything it moves how, how big and how heavy.", st.pieces)
+            continue
+        for q in st.lifted:
+            names = list(st.pieces) if aside else [q.piece]
+            what = f"the part with {', '.join(names)}" if aside else f"piece {q.piece}"
+            if aside:
+                known = [stone for step, stone in stones if step is st]
+                if not known:
+                    continue                     # reported by the replay
+                if known[0] is None:
+                    bad(f"{where}: {what} does not hang together in one piece of stone, "
+                        "so it cannot be moved in one go.", names)
+                    continue
+                x0, y0, x1, y1 = known[0]
+                if st.part_mm is None or max(
+                        abs(u - v) for u, v in zip(st.part_mm, known[0])) > 0.2:
+                    bad(f"{where}: part_mm is not where {what} is.", names)
+            elif q.piece in by_label:
+                x0, y0, x1, y1 = by_label[q.piece].box
+            else:
+                continue                         # reported by the replay
+            a, b = sorted((x1 - x0, y1 - y0))
+            if abs(q.length_mm - (x1 - x0)) > 0.2 or abs(q.width_mm - (y1 - y0)) > 0.2:
+                bad(f"{where} states a wrong size for {what}.", names)
+            per_mm = a * b * 1e-9 * rules.stone_density_t_m3.value * 1000.0
+            kg = per_mm * spec.thickness_mm if spec.thickness_mm else None
+            if (kg is None) != (q.weight_kg is None) or kg is not None and abs(q.weight_kg - kg) > 0.2:
+                bad(f"{where} says {what} weighs {q.weight_kg} kg; it is "
+                    + ("not known (no thickness)." if kg is None else f"{kg:.1f} kg."), names)
+            by_hand = q.how == "by_hand"
+            if by_hand:
+                if aside:
+                    bad(f"{where} moves {what} by hand: an unfinished part is never "
+                        "moved by hand.", names)
+                if answer == "yes" and a >= small - TOL:
+                    bad(f"{where} lifts {what} by hand, but it is not too narrow for the "
+                        "vacuum and its surface is smooth.", names)
+                heavy = per_mm * rules.thickness_if_unknown_mm.value if kg is None else kg
+                if heavy > rules.hand_lift_max_kg.value + 0.01:
+                    bad(f"{where} lifts {what} by hand: too heavy (over "
+                        f"{rules.hand_lift_max_kg.value:g} kg).", names)
+            else:
+                used = True
+                if answer == "no":
+                    bad(f"{where} uses the machine vacuum, which cannot hold this slab.", names)
+                if a < small - TOL or b > longest + TOL:
+                    bad(f"{where}: {what} is {b:.0f} x {a:.0f} mm; the machine vacuum holds "
+                        f"{small:g} mm and more on the smallest side, up to {longest:g} mm "
+                        "on the longest.", names)
+                if (x1 - x0 >= frame[2] - frame[0] - TOL
+                        and y1 - y0 >= frame[3] - frame[1] - TOL):
+                    bad(f"{where} moves the whole slab.", names)
+            mark(f"{where}, {what}", "large_piece", q.large_piece,
+                 not by_hand and (b > big[1] + TOL or a > big[0] + TOL), names)
+            mark(f"{where}, {what}", "check_weight", q.check_weight, by_hand and kg is None, names)
+    mark("the slab", "check_vacuum_grips", sp.check_vacuum_grips, used and answer == "unknown")
+    mark("the slab", "porous_surface", sp.porous_surface, used and porous)
+
+
+def _check_hand_cuts(
+    spec: SlabSpec, sp: SlabPlan, shapes: Sequence[_Shape], geoms: Sequence[_CutGeom],
+    locked: set[str], frame: Box, rules: CuttingRules, clashes: int, report: _Report,
+) -> list[tuple[str, Box]]:
+    """The second stage. Returns the extra stone of every hand cut."""
+    sid = spec.slab_id
+    extra = max(rules.hand_cut_extra_mm.value, rules.blade_width_mm.value)
+    by_label = {s.label: s for s in shapes}
+    strips: list[tuple[str, Box]] = []
+
+    def bad(message: str, pieces: Sequence[str] = ()) -> None:
+        report.error("hand_cuts", f"Slab {sid!r}: {message}", sid, pieces)
+
+    if sp.two_stage != bool(sp.hand_cuts):
+        bad(f"two_stage is {sp.two_stage}, but it has {len(sp.hand_cuts)} hand cut(s).")
+    if not sp.hand_cuts:
+        return strips
+    if not rules.two_stage_plans.value:
+        bad("finishing by hand is switched off in the rules.")
+    if sp.lifting_steps:
+        bad("the saw stage of a two-stage plan may not lift anything.")
+    if clashes:
+        bad(f"the saw stage of a two-stage plan has {clashes} clash(es).")
+    if [h.number for h in sp.hand_cuts] != list(range(1, len(sp.hand_cuts) + 1)):
+        bad("the hand cuts are not numbered 1, 2, 3 ...")
+    for h in sp.hand_cuts:
+        s = by_label.get(h.piece)
+        name = f"hand cut {h.number}"
+        if s is None or not s.sawn:
+            bad(f"{name} is for {h.piece}, which is not a sawn piece on this slab.", [h.piece])
+            continue
+        if h.piece in locked:
+            bad(f"{name} finishes vein-locked piece {h.piece} by hand: its position "
+                "would be lost.", [h.piece])
+        x1, y1, x2, y2 = s.box
+        flat = h.side in ("top", "bottom")
+        edge = {"left": x1, "right": x2, "bottom": y1, "top": y2}[h.side]
+        lo, hi = (x1, x2) if flat else (y1, y2)
+        (ax, ay), (bx, by) = h.start_mm, h.end_mm
+        a, b = (ax, bx) if flat else (ay, by)
+        off = max(abs((ay if flat else ax) - edge), abs((by if flat else bx) - edge))
+        if (off > TOL or a < lo - TOL or b > hi + TOL or b - a <= TOL
+                or (h.orientation == "horizontal") != flat):
+            bad(f"{name} does not run along the {h.side} side of piece {h.piece}.", [h.piece])
+            continue
+        if abs(h.length_mm - (b - a)) > 2 * TOL:
+            bad(f"{name}: the stated length does not match its line.", [h.piece])
+        if abs(h.piece_length_mm - (x2 - x1)) > TOL or abs(h.piece_width_mm - (y2 - y1)) > TOL:
+            bad(f"{name} states a wrong size for piece {h.piece}.", [h.piece])
+        if abs(h.extra_mm - extra) > TOL:
+            bad(f"{name} counts on {h.extra_mm:g} mm of extra stone; the rule is {extra:g} mm.", [h.piece])
+        strip: Box = {
+            "left": (x1 - extra, a, x1, b), "right": (x2, a, x2 + extra, b),
+            "bottom": (a, y1 - extra, b, y1), "top": (a, y2, b, y2 + extra),
+        }[h.side]
+        if (strip[0] < frame[0] - TOL or strip[1] < frame[1] - TOL
+                or strip[2] > frame[2] + TOL or strip[3] > frame[3] + TOL):
+            bad(f"{name}: there is less than {extra:g} mm of stone beside piece {h.piece}.", [h.piece])
+        for other in shapes:
+            if other is not s and other.hits_box(strip):
+                bad(f"{name}: piece {other.label} lies in the {extra:g} mm of extra stone "
+                    f"piece {h.piece} needs.", [h.piece, other.label])
+        for g in geoms:
+            if g.valid and _area_overlap(g.kerf(), strip):
+                bad(f"{name}: saw cut {g.cut.order} runs through the extra stone of piece "
+                    f"{h.piece}, or already does that side.", [h.piece])
+        for label, q in strips:
+            if _area_overlap(q, strip) and (label != h.piece or q == strip):
+                bad(f"{name}: the extra stone of piece {h.piece} is also counted for {label}.",
+                    [h.piece, label])
+        strips.append((h.piece, strip))
+    return strips
 
 
 def _on_stone(g: _CutGeom, a: float, b: float, stone: Optional[Polygon]) -> float:
@@ -573,7 +789,7 @@ def check_run_out(
     no exception: the piece on the other side is still in the way.
 
     The caller has replayed the cuts first (:func:`replay`): a piece that a
-    listed step lifted out, or a part it moved aside, is not in the way.
+    listed step lifted out is not in the way.
 
     A clash is an error when the rule's kind is ``never_break`` and a
     warning otherwise. Either way each one is reported with its slab and
@@ -653,8 +869,8 @@ def check_plan(
 
     totals = {
         "cuts": 0, "shared": 0, "stops": 0, "clashes": 0, "outside": 0,
-        "approval": 0, "slab_approval": 0, "lifts": 0, "asides": 0,
-        "moves": 0, "near": 0, "over": 0,
+        "approval": 0, "slab_approval": 0, "lifts": 0, "hand": 0,
+        "moves": 0, "vein": 0, "asides": 0, "carried": 0, "near": 0, "over": 0,
     }
     slab_ids_seen: set[str] = set()
     for sp in plan.slabs:
@@ -706,8 +922,14 @@ def check_plan(
         ("pieces_needing_approval", fig.pieces_needing_approval, totals["approval"]),
         ("slabs_needing_approval", fig.slabs_needing_approval, totals["slab_approval"]),
         ("lifting_stops", fig.lifting_stops, totals["lifts"]),
-        ("parts_moved_aside", fig.parts_moved_aside, totals["asides"]),
+        ("hand_cuts", fig.hand_cuts, totals["hand"]),
         ("stone_moves", fig.stone_moves, totals["moves"]),
+        ("parts_moved_aside", fig.parts_moved_aside, totals["asides"]),
+        ("pieces_lifted_by_hand", fig.pieces_lifted_by_hand, totals["carried"]),
+        ("largest_lift_m2", fig.largest_lift_m2, _largest_lift(plan)),
+        ("heaviest_lift_kg", fig.heaviest_lift_kg, max((
+            q.weight_kg for sp in plan.slabs for st in sp.lifting_steps
+            for q in st.lifted if q.weight_kg is not None), default=None)),
         ("cuts_near_machine_limit", fig.cuts_near_machine_limit, totals["near"]),
         ("cuts_over_machine_limit", fig.cuts_over_machine_limit, totals["over"]),
     ):
@@ -719,17 +941,20 @@ def check_plan(
             f"The plan says it needs {'' if plan.lifting else 'no '}lifting, but "
             f"it has {totals['lifts']} stop(s).",
         )
-    for where, claimed, asides in (
-        ("The plan", plan.confirm_with_factory, totals["asides"]),
-        *((f"Slab {sp.slab_id!r}", sp.confirm_with_factory,
-           sum(st.action == "move_part" for st in sp.lifting_steps)) for sp in plan.slabs),
+    for name, claimed, real in (
+        ("two_stage", plan.two_stage, totals["hand"] > 0),
+        ("check_vacuum_grips", plan.check_vacuum_grips,
+         any(sp.check_vacuum_grips for sp in plan.slabs)),
+        ("porous_surface", plan.porous_surface, any(sp.porous_surface for sp in plan.slabs)),
+        ("large_piece", plan.large_piece, any(
+            q.large_piece for sp in plan.slabs for st in sp.lifting_steps for q in st.lifted)),
+        ("check_weight", plan.check_weight, any(
+            q.check_weight for sp in plan.slabs for st in sp.lifting_steps for q in st.lifted)),
+        ("match_vein", plan.match_vein, totals["vein"] > 0),
     ):
-        if claimed != (asides > 0):
+        if claimed != real:
             report.error(
-                "lifting_steps",
-                f"{where} moves {asides} unfinished part(s) aside and must "
-                f"{'' if asides else 'not '}be marked confirm_with_factory.",
-            )
+                "figures", f"The plan's mark {name} is {claimed}, but its slabs make it {real}.")
     if plan.stays_inside_usable != (totals["outside"] == 0):
         report.error(
             "figures",
@@ -765,6 +990,13 @@ def check_plan(
     )
 
 
+def _largest_lift(plan: PlanOption) -> float:
+    return round(max((
+        q.length_mm * q.width_mm / 1e6
+        for sp in plan.slabs for st in sp.lifting_steps for q in st.lifted
+    ), default=0.0), 4)
+
+
 # Plain words for each kind of finding, for the short summary.
 RULE_WORDS = {
     "every_piece_once": "piece(s) missing, doubled or unexplained",
@@ -785,6 +1017,9 @@ RULE_WORDS = {
     "cuts_clear_of_pieces": "cut(s) that go through a piece",
     "run_out_clear": "cut end(s) whose blade run-out reaches a piece",
     "lifting_steps": "lifting step(s) that cannot be done as listed",
+    "vacuum": "problem(s) with lifting by vacuum",
+    "hand_cuts": "problem(s) with finishing by hand",
+    "match_vein": "slab(s) where the vein has to be matched after moving the stone",
     "edge_to_edge_claims": "cut(s) described wrongly",
     "offcuts": "offcut problem(s)",
     "figures": "figure(s) that do not match the plan",
@@ -1095,9 +1330,10 @@ def _check_slab(
 
     # -- cuts ----------------------------------------------------------------
     geoms = [_CutGeom(c, frame) for c in sp.cuts]
+    stones: list[tuple] = []
     lift_stops = replay(
         sid, frame, shapes, geoms, sp.lifting_steps,
-        rules.pieces_can_be_moved_between_cuts.value, report,
+        rules.pieces_can_be_moved_between_cuts.value, report, stones,
     )
     near_n = over_n = moves_n = 0
     sawn = [s for s in shapes if s.sawn]
@@ -1172,11 +1408,31 @@ def _check_slab(
                 f"the maximum is {max_len.value:g} mm.", sid,
             )
 
-    _check_cover(sid, sawn, geoms, frame, report)
+    _check_cover(sid, sawn, geoms, frame, report, sp.hand_cuts)
     clashes = check_run_out(sid, shapes, geoms, rules, report)
+    locked = {
+        k for k in (piece_key(p.code, p.instance) for p in sp.pieces)
+        if k in piece_by_key and piece_by_key[k].vein_locked
+    }
+    strips = _check_hand_cuts(spec, sp, shapes, geoms, locked, frame, rules, clashes, report)
+    _check_moving(spec, sp, shapes, frame, stones, rules, report)
+    vein = bool(locked) and moves_n > 0
+    if sp.match_vein != vein:
+        report.error(
+            "match_vein",
+            f"Slab {sid!r} has {moves_n} stone move(s) and {len(locked)} vein-locked "
+            f"piece(s), and must {'' if vein else 'not '}be marked match_vein.", sid,
+        )
+    if vein:
+        report.warn(
+            "match_vein",
+            f"Slab {sid!r}: the stone is moved {moves_n} time(s) with the hand vacuum. "
+            "Line up the cut again, and match the vein with the neighbouring piece.",
+            sid, sorted(locked),
+        )
 
     # -- offcuts -------------------------------------------------------------
-    _check_offcuts(spec, sp, shapes, geoms, rules, usable, stone, report)
+    _check_offcuts(spec, sp, shapes, geoms, rules, usable, stone, report, strips)
 
     # -- slab figures --------------------------------------------------------
     if abs(sp.used_area_m2 - used_mm2 / 1e6) > 1e-4:
@@ -1202,7 +1458,9 @@ def _check_slab(
         report.error("figures", f"Slab {sid!r}: says {sp.stone_moves} stone move(s), the cuts show {moves_n}.", sid)
     return {
         "lifts": lift_stops, "moves": moves_n, "near": near_n, "over": over_n,
+        "hand": len(sp.hand_cuts), "vein": int(vein),
         "asides": sum(st.action == "move_part" for st in sp.lifting_steps),
+        "carried": sum(q.how == "by_hand" for st in sp.lifting_steps for q in st.lifted),
         "cuts": len(geoms), "shared": shared_real, "stops": stops_real,
         "clashes": clashes, "outside": outside_n, "approval": approval_n,
         "slab_approval": 1 if slab_needs else 0,
@@ -1411,7 +1669,9 @@ def _pieces_along(g: _CutGeom, sawn: Sequence[_Shape]) -> set[str]:
     return out
 
 
-def _uncut_sides(s: _Shape, geoms: Sequence[_CutGeom], frame: Box) -> list[str]:
+def _uncut_sides(
+    s: _Shape, geoms: Sequence[_CutGeom], frame: Box, by_hand: Sequence = (),
+) -> list[str]:
     """Sides of a sawn piece that are not on the slab edge and have no cut
     right along them, for their whole length on the stone."""
     fx0, fy0, fx1, fy1 = frame
@@ -1432,6 +1692,11 @@ def _uncut_sides(s: _Shape, geoms: Sequence[_CutGeom], frame: Box) -> list[str]:
             if g.valid and g.horizontal == horizontal
             and abs((g.band_hi if band_below else g.band_lo) - coord) <= TOL
         )
+        spans += [
+            (h.start_mm[0], h.end_mm[0]) if horizontal else (h.start_mm[1], h.end_mm[1])
+            for h in by_hand if h.piece == s.label and h.side == name
+        ]
+        spans.sort()
         reach = s0
         for a0, a1 in spans:
             if a0 > reach + TOL:
@@ -1444,11 +1709,11 @@ def _uncut_sides(s: _Shape, geoms: Sequence[_CutGeom], frame: Box) -> list[str]:
 
 def _check_cover(
     sid: str, sawn: Sequence[_Shape], geoms: Sequence[_CutGeom],
-    frame: Box, report: _Report,
+    frame: Box, report: _Report, by_hand: Sequence = (),
 ) -> None:
     """Every side of a sawn piece needs a cut, or the slab edge."""
     for s in sawn:
-        for name in _uncut_sides(s, geoms, frame):
+        for name in _uncut_sides(s, geoms, frame, by_hand):
             report.error(
                 "cuts_cover_pieces",
                 f"Piece {s.label} on slab {sid!r}: its {name} side has no cut "
@@ -1467,10 +1732,10 @@ def _classify(length_mm: float, width_mm: float, ownership: str, rules: CuttingR
 def _check_offcuts(
     spec: SlabSpec, sp: SlabPlan, shapes: Sequence[_Shape],
     geoms: Sequence[_CutGeom], rules: CuttingRules, usable: Box,
-    stone: Optional[Polygon], report: _Report,
+    stone: Optional[Polygon], report: _Report, extra: Sequence[tuple[str, Box]] = (),
 ) -> None:
     sid = spec.slab_id
-    taken: list[tuple[str, Box]] = []
+    taken = [(f"the extra stone beside piece {k}", strip) for k, strip in extra]
     for g in geoms:
         if not g.valid:
             continue

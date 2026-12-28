@@ -5,11 +5,13 @@ The DXF keeps the factory's existing layer names for the existing kinds
 of content (``SLAB_BOUNDARY``, ``SLAB_USABLE_AREA``, ``CUT_PIECES``,
 ``DIMENSIONS``, ``LABELS``). Content the old export never had goes on
 its own layers (``CUT_LINES``, ``DEFECTS``, ``OFFCUTS``, ``LIFTING``,
-``STONE_MOVES``) so it can be switched off without touching the piece
+``STONE_MOVES``, ``HAND_CUTS``) so it can be switched off without touching the piece
 contours.
 
 Every cut carries its number in a circle. The order is a suggestion; a
-STOP is not, so stops are written out in words next to the slab.
+STOP is not, so stops are written out in words next to the slab. Sides
+that are finished by hand after the saw are numbered H1, H2, H3 ... and
+listed on their own.
 
 The words are Persian (``language="fa"``, the default) or English. See
 :mod:`placement_engine.cutting.drawing_text`.
@@ -43,6 +45,7 @@ LAYERS: dict[str, dict] = {
     "DRAFT":            {"color": 1},
     "LIFTING":          {"color": 30},
     "STONE_MOVES":      {"color": 200},
+    "HAND_CUTS":        {"color": 94},
 }
 
 # Persian text in the DXF is drawn as outlines; its words are kept with it
@@ -117,14 +120,31 @@ def _move_points(slab: SlabPlan) -> list[tuple[int, int, tuple[float, float]]]:
     ]
 
 
-def _lift_marks(slab: SlabPlan) -> dict[str, tuple[int, str, int]]:
-    """Piece -> ``(stop, action, after which cut)``; the first stop that
-    touches it."""
-    out: dict[str, tuple[int, str, int]] = {}
+def _hand_spot(h) -> tuple[float, float]:
+    """Where a hand cut's number goes: in its extra stone, near the middle."""
+    out = h.extra_mm / 2 * (1 if h.side in ("right", "top") else -1)
+    # Facing sides keep their numbers apart.
+    part = 0.58 if h.side in ("right", "top") else 0.42
+    x = h.start_mm[0] + (h.end_mm[0] - h.start_mm[0]) * part
+    y = h.start_mm[1] + (h.end_mm[1] - h.start_mm[1]) * part
+    return (x, y + out) if h.orientation == "horizontal" else (x + out, y)
+
+
+def _lift_marks(slab: SlabPlan) -> dict[str, tuple[int, int, str]]:
+    """Piece -> ``(stop, after which cut, word)``: when it is lifted, or
+    else when the part it lies in is moved aside."""
+    marks: dict[str, tuple[int, int, str]] = {}
     for step in slab.lifting_steps:
         for name in step.pieces:
-            out.setdefault(name, (step.stop, step.action, step.after_cut))
-    return out
+            if step.action == "lift_piece":
+                marks[name] = (step.stop, step.after_cut, "mark_lift")
+            else:
+                marks.setdefault(name, (step.stop, step.after_cut, "mark_part"))
+    return marks
+
+
+def hand_number(n: int) -> str:
+    return f"H{n}"
 
 
 def work_lines(
@@ -132,10 +152,12 @@ def work_lines(
     repeated: Optional[frozenset[str]] = None,
 ) -> list[tuple[str, str]]:
     """The work on one slab in words, in order: ``(kind, line)`` with the
-    kinds cut, stop, part and move. ``repeated``: see :func:`plan_codes`."""
+    kinds cut, stop, part, move, stage and hand. ``repeated``: see :func:`plan_codes`."""
     t = Words(language)
     repeated = repeated_codes(slab.pieces) if repeated is None else repeated
     lines: list[tuple[str, str]] = []
+    if slab.hand_cuts:
+        lines.append(("stage", t("saw_title")))
     for c in slab.cuts:
         real = c.length_mm if c.machine_length_mm is None else c.machine_length_mm
         text = t("cut_across" if c.orientation == "horizontal" else "cut_up",
@@ -147,17 +169,41 @@ def work_lines(
             lines.append(("part", t("part", n=n, length=f"{part.length_mm:.0f}")))
             if n < len(c.parts):
                 lines.append(("move", t("move_line")))
+                lines.append(("move", t("line_up_line")))
+                if slab.match_vein:
+                    lines += [("move", t("vein_line")), ("move", t("vein_line_2"))]
         for step in slab.lifting_steps:
             if step.after_cut != c.order:
                 continue
-            names = (t("comma").join(alone(_short(k, repeated)) for k in step.pieces)
-                     or t("waste_only"))
-            if step.action == "move_part":
-                lines.append(("stop", t("stop_aside", stop=step.stop, pieces=names)))
-                lines.append(("stop", t("stop_aside_2")))
-                lines.append(("stop", t("confirm_line")))
+            names = t("comma").join(alone(_short(k, repeated)) for k in step.pieces)
+            aside = step.action == "move_part"
+            if aside:
+                lines.append(("stop", t("stop_part", stop=step.stop)))
+                lines.append(("stop", t("stop_part_with", pieces=names)))
             else:
                 lines.append(("stop", t("stop_lift", stop=step.stop, pieces=names)))
+            for q in step.lifted:
+                piece = _short(q.piece, repeated) if q.piece else t("the_part")
+                size = f"{q.length_mm:g} x {q.width_mm:g}"
+                lines.append(("stop", t(q.how, piece=piece)))
+                lines.append(("stop", t("moved_size_unknown", size=size) if q.weight_kg is None
+                              else t("moved_size", size=size, kg=f"{q.weight_kg:.0f}")))
+                if q.large_piece:
+                    lines.append(("stop", t("large_line")))
+                if q.check_weight:
+                    lines.append(("stop", t("weight_line")))
+            if any(q.how == "machine_vacuum" for q in step.lifted):
+                if slab.porous_surface:
+                    lines.append(("stop", t("porous_line")))
+                if slab.check_vacuum_grips:
+                    lines.append(("stop", t("grips_line")))
+    if slab.hand_cuts:
+        lines.append(("stage", t("hand_title")))
+        lines.append(("hand", t("hand_extra", n=f"{slab.hand_cuts[0].extra_mm:g}")))
+    for h in slab.hand_cuts:
+        lines.append(("hand", t("hand_line", number=hand_number(h.number),
+                                piece=_short(h.piece, repeated), side=t(h.side))))
+        lines.append(("hand", t("hand_size", size=f"{h.piece_length_mm:g} x {h.piece_width_mm:g}")))
     return lines
 
 
@@ -169,6 +215,10 @@ def _tagged(text: str) -> list[tuple[int, str]]:
 
 def _label(p, repeated: frozenset[str]) -> str:
     return alone(p.code) + (f" #{p.instance}" if p.code in repeated else "")
+
+
+def _warn_marks(slab: SlabPlan) -> tuple[tuple[bool, str], ...]:
+    return ((slab.check_vacuum_grips, "grips"), (slab.porous_surface, "porous"))
 
 
 def _defect_words(t: Words, d) -> str:
@@ -259,8 +309,11 @@ def slab_dxf_bytes(
         facts.append(t("group", group=slab.slab_group))
     if slab.lifting_stops:
         facts.append(t("stops_loud", n=slab.lifting_stops))
-    if slab.confirm_with_factory:
-        facts.append(t("confirm"))
+    if slab.hand_cuts:
+        facts.append(t("hands_loud", n=len(slab.hand_cuts)))
+    for flag, words in _warn_marks(slab):
+        if flag:
+            facts.append(t(words))
     if slab.stone_moves:
         facts.append(t("moves_loud", n=slab.stone_moves))
     if slab.run_out_clashes:
@@ -349,15 +402,22 @@ def slab_dxf_bytes(
         mark = marks.get(f"{p.code}#{p.instance}")
         if mark is None:
             continue
-        stop, action, after = mark
+        stop, after, word = mark
         inset = min(th * 0.4, min(p.length_mm, p.width_mm) / 8)
         rect(p.x_mm + inset, p.y_mm + inset, p.length_mm - 2 * inset,
              p.width_mm - 2 * inset, "LIFTING", linetype="DASHED")
-        words = t("mark_lift" if action == "lift_piece" else "mark_aside", stop=stop)
+        words = t(word, stop=stop)
         put(f"{words} " + t("after_cut", n=after),
             min(th * 0.6, max(min(p.length_mm, p.width_mm) / 7, 8.0)), "LIFTING",
             (p.x_mm + p.length_mm / 2, p.y_mm + p.width_mm / 2
              + min(th, max(min(p.length_mm, p.width_mm) / 4, 8.0)) * 1.3), "middle")
+
+    for h in slab.hand_cuts:
+        msp.add_line(tuple(h.start_mm), tuple(h.end_mm),
+                     dxfattribs={"layer": "HAND_CUTS", "linetype": "DASHED", "lineweight": 50})
+        x, y = _hand_spot(h)
+        rect(x - radius, y - radius * 0.75, 2 * radius, 1.5 * radius, "HAND_CUTS")
+        put(hand_number(h.number), th * 0.36, "HAND_CUTS", (x, y), "middle")
 
     # The work in words, below the slab.
     y0 = -th * 1.5
@@ -369,7 +429,8 @@ def slab_dxf_bytes(
         # An indented line starts further in, also when it is drawn.
         inset = th * 0.25 * (len(text) - len(text.lstrip()))
         put(text.strip(), th * 0.5,
-            {"stop": "LIFTING", "move": "STONE_MOVES"}.get(kind, "CUT_LINES"),
+            {"stop": "LIFTING", "move": "STONE_MOVES", "hand": "HAND_CUTS",
+             "stage": "LABELS"}.get(kind, "CUT_LINES"),
             (start_x + (-inset if t.rtl else inset), y0 - n * th * 0.85), start)
 
     sink = io.StringIO()
@@ -521,8 +582,8 @@ def _slab_png(
             label += "\n" + t("comma").join(t.value(f) for f in p.flags)
         mark = marks.get(f"{p.code}#{p.instance}")
         if mark:
-            stop = t("mark_lift" if mark[1] == "lift_piece" else "mark_aside", stop=mark[0])
-            after = t("after_cut", n=mark[2])
+            stop = t(mark[2], stop=mark[0])
+            after = t("after_cut", n=mark[1])
             if small < 0.05 * max(length, width):       # a strip: two lines only
                 label = (f"{stop} {after}\n"
                          + label.replace("\n", "  "))
@@ -591,6 +652,24 @@ def _slab_png(
                 seen(t("near")), (x, y), xytext=(12, 5),
                 textcoords="offset points", fontsize=6.5, color="#5b2a86", zorder=11,
             )
+    for h in slab.hand_cuts:
+        (x1, y1), (x2, y2) = h.start_mm, h.end_mm
+        out = h.extra_mm * (1 if h.side in ("right", "top") else -1)
+        flat = h.orientation == "horizontal"
+        ax.add_patch(mpatches.Rectangle(
+            (x1, min(y1, y1 + out)) if flat else (min(x1, x1 + out), y1),
+            x2 - x1 if flat else abs(out), abs(out) if flat else y2 - y1,
+            facecolor="#d6ecd2", edgecolor="none", zorder=3,
+        ))
+        ax.plot([x1, x2], [y1, y2], color="#1b7a34", linewidth=2.4,
+                linestyle=(0, (2, 1.2)), zorder=8)
+        x, y = _hand_spot(h)
+        ax.text(
+            x, y, hand_number(h.number), fontsize=7.5, fontweight="bold", color="white",
+            ha="center", va="center", zorder=11,
+            bbox={"boxstyle": "square,pad=0.25", "facecolor": "#1b7a34",
+                  "edgecolor": "white", "linewidth": 0.8},
+        )
     for order, _n, (x, y) in _move_points(slab):
         ax.plot([x], [y], marker="D", markersize=8, color="#5b2a86",
                 markeredgecolor="white", zorder=11)
@@ -615,9 +694,9 @@ def _slab_png(
               multialignment=side_ha, color="#505050", transform=side.transAxes)
     top = 1.0 - (3.6 + (2.0 if slab.lifting_steps else 0.0)) * row
     row = min(row, top / max(len(work), 1))
-    colours = {"stop": "#8a5a00", "move": "#5b2a86"}
+    colours = {"stop": "#8a5a00", "move": "#5b2a86", "stage": "#000000", "hand": "#1b7a34"}
     for n, (kind, text) in enumerate(work):
-        loud = kind in colours
+        loud = kind in colours and not (kind == "hand" and text.startswith(" "))
         side.text(
             side_x, top - n * row, seen(text), fontsize=7.6, va="top", ha=side_ha,
             fontweight="bold" if loud else "normal",
@@ -640,15 +719,17 @@ def _slab_png(
          t("cuts", n=len(slab.cuts), shared=slab.shared_cuts,
            inside=slab.cuts_stopping_inside),
          t("blade", n=f"{rules.blade:g}")],
-        [t("stops", n=slab.lifting_stops), t("moves", n=slab.stone_moves),
+        [t("stops", n=slab.lifting_stops), t("hands", n=len(slab.hand_cuts)),
+         t("moves", n=slab.stone_moves),
          t("clashes", n=slab.run_out_clashes), t("outside", n=slab.pieces_outside_usable)]
         + ([t("status", status=t.value(slab.status))] if slab.status else [])
         + ([t("group", group=slab.slab_group)] if slab.slab_group else [])
         + ([t("unsure_size")] if slab.needs_approval else [])
         + [t("draft_long" if draft else "approved_long")],
     ]
-    if slab.confirm_with_factory:
-        lines.append([t("confirm")])
+    marked = [t(words) for flag, words in _warn_marks(slab) if flag]
+    if marked:
+        lines.append(marked)
     ax.set_title("\n".join(seen("   ".join(line)) for line in lines), fontsize=9)
     if draft:
         ax.text(

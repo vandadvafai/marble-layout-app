@@ -42,7 +42,13 @@ number stays 3 (fields are only added), but **three defaults changed**:
   `long_piece_length_mm` is retired: still accepted, ignored.
 
 Since 0.1.46: `language` on `/dxf` (**drawings are Persian unless `"en"` is
-sent**), the option `with_moved_part` and `confirm_with_factory`.
+sent**).
+
+**Engine 0.1.47: how pieces are moved.** `vacuum_ok` on slabs; every stop says
+how each piece is moved, its size and its weight (`lifting_steps[].lifted`);
+two-stage plans (`two_stage`, `hand_cuts`). The option `with_moved_part`,
+`confirm_with_factory` and `confirm_reason` are **gone**: an unfinished part may
+be moved aside with the machine vacuum, inside a `with_lifting` plan.
 
 New in 0.1.45: `dense` on slabs, the option `with_lifting`, stone moves (`parts`,
 `stone_moves`) and the machine limits `cut_length_normal_mm` and
@@ -109,7 +115,9 @@ The conversion happens in exactly one file, `placement_engine/cutting/units.py`.
 | `ownership` | `company` or `customer` — decides what happens to offcuts. |
 | `material` | `marble`, `granite`, `quartzite` or `other` — decides the minimum piece width warning. |
 | `dense` | Optional, `true` / `false`. Dense stone such as black granite: thinner strips hold. **Left out = the stricter rule.** |
-| `finish` | Free text, passed through. |
+| `finish` | Free text. Decides whether the machine vacuum can hold the slab (rule `vacuum_by_finish`). |
+| `vacuum_ok` | Optional: `yes`, `no` or `unknown`. A `no`, here or by finish, always counts; then a `yes` here; then the finish. |
+| `thickness_cm` | For the weight at each stop. Left out: the weight is "not known", never guessed. |
 | `defects` | `id`, `type`, optional `action`, `x`, `y`, optional `length_cm`, `width_cm`, optional `polygon`. |
 
 ### Defects
@@ -207,6 +215,15 @@ and therefore **not checked**.
 | `blade_width_mm` | 3.5 (the factory also has 3.0 and 3.2; choose per job) | never_break | confirmed |
 | `run_out_mm` | 100 | **never_break** | confirmed |
 | `pieces_can_be_moved_between_cuts` | false; `true` = also offer a plan with lifting | never_break | confirmed |
+| `vacuum_by_finish` | Polished, Honed, Hydro, Leather, Linear: yes. Rock, Super Rock: no. Anything else: unknown | never_break | confirmed |
+| `vacuum_min_short_side_mm`, `vacuum_max_long_side_mm` | 300, 3000 | never_break | confirmed |
+| `vacuum_large_piece_mm` | 1550 x 1420; larger is marked `large_piece` | prefer | confirmed |
+| `porous_finishes` | Leather; marked `porous_surface` | prefer | confirmed |
+| `hand_lift_max_kg` | 50 | never_break | unconfirmed |
+| `stone_density_t_m3` | 2.7 | prefer | confirmed |
+| `thickness_if_unknown_mm` | 30; only to judge whether a piece is light enough to lift by hand | prefer | unconfirmed |
+| `two_stage_plans` | true | never_break | confirmed |
+| `hand_cut_extra_mm` | 50, on every side finished by hand; waste | never_break | confirmed |
 | `cut_length_normal_mm` | 3100 | prefer | confirmed |
 | `cut_length_max_mm` | 3200 | never_break | confirmed |
 | `allow_rotation_90` | true | never_break | unconfirmed |
@@ -245,17 +262,35 @@ and therefore **not checked**.
   `lifting_steps`: `stop` (1, 2, ...), `after_cut`, `pieces`, `makes_room_for`
   (the cuts that need the room), a plain `text`, and `action`:
   - `lift_piece` - the pieces are cut free on all sides and are lifted out;
-  - `move_part` - the last resort, when no piece in the way is finished yet: a
-    separated part (by cut `along_cut`) is moved aside and cut there. Counted
-    in `parts_moved_aside`. Only after such a step can a cut have
-    `through_part: true`.
+  - `move_part` - only when that places more pieces or saves a slab: an
+    unfinished part (separated by cut `along_cut`, at `part_mm`) is moved aside
+    and cut there. Counted in `parts_moved_aside`. Only after such a step can a
+    cut have `through_part: true`.
 
-  **Moving an unfinished part aside is not confirmed by the factory.** A plan
-  that needs it is a separate option, `with_moved_part`, with
-  `confirm_with_factory: true` (also on the slab) and a `confirm_reason` that
-  starts with "Confirm with the factory". It never comes first: the best plan
-  without it is always offered before it. It is left out when it places no more
-  pieces and saves no slab compared with that plan.
+  `lifted` says for each piece (or the part) `how` it is moved, `length_mm`,
+  `width_mm`, `weight_kg`, `large_piece` and `check_weight`:
+  - `machine_vacuum` keeps the position. Finished pieces and unfinished parts,
+    from 300 mm on the smallest side to 3000 mm on the longest, never a whole
+    slab, never from a slab the vacuum cannot hold. A part has to hang together
+    in one piece of stone.
+  - `by_hand` - only a finished piece that is too narrow for the vacuum or has
+    a surface it cannot hold, up to 50 kg.
+
+  When nobody knows whether the vacuum grips, the plan that uses it carries
+  `check_vacuum_grips`, and the best plan without the vacuum is offered next to
+  it. `vacuum_reason` says in words what to check first.
+- **Two stages** (`two_stage`). The saw cuts full strips, without lifting and
+  without clashes; then workers cut the sides in `hand_cuts` (`piece`, `side`,
+  the line, the finished size) by hand. At least 50 mm of extra stone lies beside
+  each of those sides, and two facing sides each have their own. It is waste.
+  Vein-locked pieces are never finished by hand. Offered when it places more
+  pieces or saves a slab over lifting; without lifting switched on only when a
+  slab's `vacuum_ok` is `no`. One plan can hold two-stage slabs and slabs with
+  stops, never both on one slab.
+- **Moving the stone** for a long cut is done with the hand vacuum, and its
+  position is lost: the plan and the drawing say "line up the cut again". With
+  vein-locked pieces on the slab (`match_vein`) also "match the vein with the
+  neighbouring piece".
 - **The longest cut.** Measured to the real stone edge when `outline_mm` is known
   (`machine_length_mm`). Up to 3100 mm is normal. From 3100 to 3200 mm the cut
   is marked `near_machine_limit`. Over 3200 mm it comes in `parts`: cut the
@@ -331,12 +366,13 @@ Designers draw pieces touching, with no blade gap. `/check` is built for that:
 ## What comes back
 
 `options` holds up to three plans. Each has an `objective`. The priority is:
-all pieces placed, fewest slabs, fewest stone moves, fewest lifting stops.
+all pieces placed, fewest slabs, fewest stone moves, fewest hand cuts, fewest
+stops; then smaller pieces to lift.
 
 | Objective | Order of preference (fewest pieces left out always comes first) |
 |---|---|
 | `with_lifting` | only present when lifting is switched on and places more pieces or saves a slab; listed first, or second when it needs more approval than the plan without lifting |
-| `with_moved_part` | only present when moving an unfinished part aside places more pieces or saves a slab over every plan without it; **confirm with the factory**; never first |
+| `two_stage` | only present when finishing by hand places more pieces or saves a slab; may also have stops on other slabs |
 | `least_waste` | fewest slabs, then fewest stone moves, then fewest pieces past the usable size, then fewest run-out clashes, then least scrap |
 | `with_approval` | only present when accepting what needs approval places more pieces or saves a slab; listed after a plan that needs none |
 | `largest_offcut` | no run-out clashes first, then the biggest single leftover |
@@ -357,14 +393,19 @@ is **never dropped and never made smaller**), `unused_slab_ids`, and the
 `largest_offcut_m2`, `cuts`, **`shared_cuts`**, **`cuts_stopping_inside`**,
 `total_cut_length_m`, **`run_out_clashes`**, **`pieces_outside_usable`**,
 `pieces_needing_approval`, `slabs_needing_approval`, **`lifting_stops`**,
-`parts_moved_aside`, **`stone_moves`**, `cuts_near_machine_limit`,
-`cuts_over_machine_limit`. An option also has `lifting` and `lifting_reason`.
+`parts_moved_aside`, `pieces_lifted_by_hand`, `largest_lift_m2`,
+`heaviest_lift_kg`, **`hand_cuts`**, **`stone_moves`**, `cuts_near_machine_limit`,
+`cuts_over_machine_limit`. An option also has `lifting`,
+`lifting_reason`, `two_stage`, `two_stage_reason`, the marks
+`check_vacuum_grips`, `porous_surface`, `large_piece`, `check_weight`,
+`match_vein`, and `vacuum_reason`.
 
 Per slab: `status`, `slab_group`, `plus_mark`, `size_confirmed`,
 `needs_approval`, `stone_outline_mm`, the placed `pieces`, the ordered `cuts`
 (start, end, `edge_to_edge`, `through_part`, `stops_inside_slab`, `shared`,
 which pieces each cut `serves`, `machine_length_mm`, `near_machine_limit`,
-`parts`, `stone_moves`), the `lifting_steps`, `lifting_stops` and
+`parts`, `stone_moves`), `two_stage`, the `hand_cuts`, `vacuum_ok`,
+`thickness_mm`, the marks, the `lifting_steps`, `lifting_stops` and
 `stone_moves` of the slab, the `offcuts` with their classification, the `defects`, `run_out_clashes`, `pieces_outside_usable`, and
 `warnings`.
 
@@ -392,6 +433,9 @@ pieces so cuts, offcuts and figures are worked out again).
 | `cuts_cover_pieces`, `cuts_clear_of_pieces` | a sawn side has no cut, or a cut goes through a piece |
 | `run_out_clear` | the collision rule; a warning when its kind is `prefer` |
 | `lifting_steps` | a stop that cannot be done as listed: lifting is off, the piece is not cut free yet, the part is not separated, a wrong name. The checker replays cuts and stops in order |
+| `vacuum` | a piece or part is moved in a way that is not allowed, with a wrong size, weight or mark, or a part does not hang together |
+| `hand_cuts` | a hand cut is not along its side, has too little extra stone, is on a vein-locked piece, or is on a slab with lifting or a clash |
+| `match_vein` | the mark is wrong; **warning** when the vein has to be matched |
 | `cut_length` | a cut over 3200 mm without parts, a part that is too long, or a wrong length or mark |
 | `edge_to_edge_claims`, `offcuts`, `figures` | a claim does not match the geometry (including `through_part`) |
 | `approved` | a plan claims to be approved |
@@ -522,7 +566,7 @@ approval (`needs_approval: false`).
 ```json
 {
   "contract_version": "3",
-  "engine_version": "0.1.46",
+  "engine_version": "0.1.47",
   "units": "mm, origin bottom-left of the slab, x along the slab length",
   "approved": false,
   "pattern": "random",
@@ -538,8 +582,14 @@ approval (`needs_approval: false`).
       "approval_reason": "",
       "lifting": false,
       "lifting_reason": "",
-      "confirm_with_factory": false,
-      "confirm_reason": "",
+      "two_stage": false,
+      "two_stage_reason": "",
+      "check_vacuum_grips": false,
+      "porous_surface": false,
+      "large_piece": false,
+      "check_weight": false,
+      "vacuum_reason": "",
+      "match_vein": false,
       "figures": {
         "pieces_placed": 3,
         "pieces_not_placed": 0,
@@ -560,7 +610,11 @@ approval (`needs_approval: false`).
         "pieces_needing_approval": 0,
         "slabs_needing_approval": 0,
         "lifting_stops": 0,
+        "pieces_lifted_by_hand": 0,
         "parts_moved_aside": 0,
+        "largest_lift_m2": 0.0,
+        "heaviest_lift_kg": null,
+        "hand_cuts": 0,
         "stone_moves": 0,
         "cuts_near_machine_limit": 0,
         "cuts_over_machine_limit": 0
@@ -787,9 +841,15 @@ approval (`needs_approval: false`).
               "stone_moves": 0
             }
           ],
+          "two_stage": false,
+          "hand_cuts": [],
           "lifting_steps": [],
           "lifting_stops": 0,
-          "confirm_with_factory": false,
+          "match_vein": false,
+          "vacuum_ok": "yes",
+          "thickness_mm": 20.0,
+          "check_vacuum_grips": false,
+          "porous_surface": false,
           "stone_moves": 0,
           "offcuts": [
             {
@@ -922,6 +982,9 @@ approval (`needs_approval: false`).
           "cuts_clear_of_pieces",
           "run_out_clear",
           "lifting_steps",
+          "vacuum",
+          "hand_cuts",
+          "match_vein",
           "cut_length",
           "edge_to_edge_claims",
           "offcuts",
@@ -970,8 +1033,91 @@ approval (`needs_approval: false`).
       "unit": "yes/no",
       "kind": "never_break",
       "status": "confirmed",
-      "note": "The factory can do this: the operator stops the blade, lifts a piece that is already cut free, and continues. False: only plans without lifting are offered. True: a plan with lifting is offered as well, when it places more pieces or saves a slab. Every stop is listed in lifting_steps. Off by default so that nobody receives a plan with stops without asking for it.",
+      "note": "The factory can do this: the operator stops the blade, lifts a piece that is already cut free with the vacuum, moves it as far as the run-out, and continues. Only on slabs the vacuum can hold (vacuum_ok). False: only plans without lifting are offered. True: a plan with lifting is offered as well, when it places more pieces or saves a slab. Every stop is listed in lifting_steps. Off by default so that nobody receives a plan with stops without asking for it.",
       "value": false
+    },
+    "vacuum_by_finish": {
+      "unit": "yes/no/unknown per finish",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The machine vacuum needs a smooth surface; it keeps the position of the stone. Any other finish is unknown. A slab's own vacuum_ok goes before this list, except that a finish with 'no' is never lifted with it.",
+      "value": {
+        "Polished": "yes",
+        "Honed": "yes",
+        "Hydro": "yes",
+        "Leather": "yes",
+        "Linear": "yes",
+        "Rock": "no",
+        "Super Rock": "no"
+      }
+    },
+    "vacuum_min_short_side_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Machine vacuum: the smallest side it can hold.",
+      "value": 300.0
+    },
+    "vacuum_max_long_side_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Machine vacuum: the longest side it can hold. Never a whole slab.",
+      "value": 3000.0
+    },
+    "vacuum_large_piece_mm": {
+      "unit": "mm x mm",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Anything larger is marked 'large piece, check the vacuum'.",
+      "value": [
+        1550.0,
+        1420.0
+      ]
+    },
+    "porous_finishes": {
+      "unit": "finishes",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Marked 'porous surface' at the vacuum; smaller pieces are preferred.",
+      "value": [
+        "Leather"
+      ]
+    },
+    "hand_lift_max_kg": {
+      "unit": "kg",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "By hand: only a finished piece, cut free on all sides, that is too narrow for the vacuum or has a textured surface.",
+      "value": 50.0
+    },
+    "thickness_if_unknown_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "For a slab sent without a thickness: only to decide whether a piece is light enough to lift by hand. Never shown as a weight.",
+      "value": 30.0
+    },
+    "stone_density_t_m3": {
+      "unit": "t/m3",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "For the weight of a lifted piece: length x width x thickness.",
+      "value": 2.7
+    },
+    "two_stage_plans": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The saw cuts full strips, then workers cut the pieces to size by hand. Offered when it places more pieces or saves a slab.",
+      "value": true
+    },
+    "hand_cut_extra_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The least extra stone beside a piece on every side that is finished by hand. It is waste. Two such sides facing each other each need their own.",
+      "value": 50.0
     },
     "allow_rotation_90": {
       "unit": "yes/no",
@@ -1129,6 +1275,8 @@ approval (`needs_approval: false`).
     }
   },
   "unconfirmed_rules": [
+    "hand_lift_max_kg",
+    "thickness_if_unknown_mm",
     "allow_rotation_90",
     "min_piece_side_mm",
     "max_cut_length_mm",
@@ -1158,7 +1306,9 @@ approval (`needs_approval: false`).
     "The blade run-out is a hard rule: no plan with a clash is offered. Set the kind of run_out_mm to 'prefer' to count clashes as warnings.",
     "The cut order is a suggestion: the operator may change it or skip a line. Only the stops are fixed: what is planned after a STOP must not be cut before the piece has been lifted.",
     "A plan with lifting is only offered when pieces_can_be_moved_between_cuts is true, and when it places more pieces or saves a slab. Its stops are in lifting_steps.",
-    "A plan marked confirm_with_factory moves an unfinished part aside: confirm with the factory first. The best plan without it comes before it.",
+    "Each stop says how the piece is moved: with the machine vacuum, or by hand when it is finished, small and light enough. An unfinished part is only ever moved with the machine vacuum. vacuum_reason says what to check first.",
+    "In a two-stage plan the saw makes its cuts first, without lifting. The sides in hand_cuts are finished by hand afterwards; the extra stone beside them is waste.",
+    "For a cut over cut_length_max_mm the stone is moved with the hand vacuum and its position is lost: line up the cut again. match_vein: also match the vein with the neighbouring piece.",
     "A piece may reach up to outside_usable_free_mm past the usable rectangle on each side without approval. Anything marked needs_approval is offered only when it saves a slab or places a piece that would not fit otherwise.",
     "Cut start and end points are the centre line of the blade."
   ]

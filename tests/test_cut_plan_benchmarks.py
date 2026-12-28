@@ -63,24 +63,32 @@ def _stops_are_listed(option):
             assert not any(c["through_part"] for c in s["cuts"])
 
 
-def _unconfirmed_is_marked_and_never_alone(options):
-    """A plan that moves an unfinished part aside says so, and never comes
-    first: the best plan without it stands before it."""
-    assert options[0]["confirm_with_factory"] is False
+def _things_are_moved_as_allowed(options, vacuum="unknown"):
+    """Parts only with the machine vacuum, by hand only what is small."""
     for o in options:
-        aside = o["figures"]["parts_moved_aside"] > 0
-        assert o["confirm_with_factory"] is aside is (o["objective"] == "with_moved_part")
-        assert o["confirm_reason"].startswith("Confirm with the factory") is aside
+        for s in o["slabs"]:
+            assert s["vacuum_ok"] == vacuum
+            for step in s["lifting_steps"]:
+                for q in step["lifted"]:
+                    a, b = sorted((q["length_mm"], q["width_mm"]))
+                    if q["how"] == "machine_vacuum":
+                        assert vacuum != "no" and 300 <= a and b <= 3000
+                        assert q["large_piece"] is (b > 1550 or a > 1420)
+                    else:
+                        assert step["action"] == "lift_piece"
+                        assert vacuum != "yes" or a < 300
+                        assert a * b * 30 * 2.7e-6 <= 50 and q["check_weight"]
 
 
-def _wall_checks(bench, n_pieces, n_slabs):
+def _wall_checks(bench, n_pieces, n_slabs, lift=LIFT):
     body = without_positions(bench, keep_locked=False)
     assert all(p.get("can_rotate") is False for p in body["pieces"])     # no rotation
     assert all("x_mm" not in p for p in body["pieces"])                  # positions removed
 
     # Run-out 100 (hard), lifting on: everything placed, no clash.
-    options = _plan(body, LIFT)
-    _unconfirmed_is_marked_and_never_alone(options)
+    options = _plan(body, lift)
+    if lift is LIFT:
+        _things_are_moved_as_allowed(options)
     best = min(options, key=lambda o: o["figures"]["pieces_not_placed"])
     _stops_are_listed(best)
     row = figures_row("ours, with lifting", best)
@@ -125,8 +133,15 @@ def _wall_original_checks(bench, rules=None):
 def test_standin_wall_all_60_pieces_on_18_slabs():
     bench = standin_wall()
     assert (len(bench["slabs"]), len(bench["pieces"])) == (18, 60)
-    best, soft, fixed = _wall_checks(bench, 60, 18)
+    # These slabs are up to 3150 mm long, and on some a part of the full
+    # length has to be moved aside: longer than the vacuum may hold.
+    longer = {**LIFT, "vacuum_max_long_side_mm": 3300}
+    best, soft, fixed = _wall_checks(bench, 60, 18, longer)
     assert figures_row("", best)["slabs"] == 18
+    now = _plan(without_positions(bench, keep_locked=False), LIFT)
+    _things_are_moved_as_allowed(now)
+    assert 50 <= now[0]["figures"]["pieces_placed"] < 60
+    assert all(u["reason"] for u in now[0]["unplaced"])
     assert figures_row("", soft)["clashes"] > 0          # 100 mm does not fit clear
 
 
@@ -156,6 +171,11 @@ def test_real_wall_benchmark():
     best, _soft, fixed = _wall_checks(bench, 60, 18)
     assert best["figures"]["slabs_used"] == 18
     assert best["figures"]["parts_moved_aside"] == 0
+    # Two pieces are too narrow for the vacuum and come off by hand.
+    by_hand = [q for s in best["slabs"] for st in s["lifting_steps"]
+               for q in st["lifted"] if q["how"] == "by_hand"]
+    assert len(by_hand) == best["figures"]["pieces_lifted_by_hand"] == 2
+    assert all(min(q["length_mm"], q["width_mm"]) < 300 for q in by_hand)
     # Lifting off: 51 to 53 of 60, by the user's own runs.
     assert 51 <= fixed["figures"]["pieces_placed"] < 60
     if "plan" in bench:
@@ -225,7 +245,9 @@ def test_real_floor_benchmark():
     best = _floor_checks(bench, len(bench["pieces"]), n, LIFT)
     assert best["figures"]["pieces_placed"] == 27 and not best["unplaced"], best["unplaced"]
     assert best["figures"]["run_out_clashes"] == 0
-    assert best["figures"]["slabs_used"] == 7 and not best["confirm_with_factory"]
+    assert best["figures"]["slabs_used"] == 7 and best["match_vein"]
+    # Nothing unfinished is moved: a narrow strip could not be.
+    assert best["figures"]["parts_moved_aside"] == 0
     _stops_are_listed(best)
     # Every line over 3200 mm is split in parts with a stone move.
     f = best["figures"]
@@ -241,3 +263,37 @@ def test_real_floor_benchmark():
     # One slab fewer is tried and reported, never asserted either way.
     fewer = _floor_checks(bench, len(bench["pieces"]), n - 1, LIFT)
     print(f"\nfloor with {n - 1} slabs: {len(fewer['unplaced'])} piece(s) not placed")
+
+
+# ---------------------------------------------------------------------------
+# The real files, with a stone the vacuum can hold and one it cannot
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("vacuum", ["yes", "no"])
+@pytest.mark.parametrize("path, locked", [(WALL_FILE, False), (FLOOR_FILE, True)])
+def test_real_files_with_and_without_the_vacuum(path, locked, vacuum):
+    bench = load_real(path)
+    if bench is None:
+        pytest.skip(f"{path.name} is not in the repo")
+    body = without_positions(bench, keep_locked=locked)
+    for s in body["slabs"]:
+        s["vacuum_ok"] = vacuum
+    options = _plan(body, LIFT)
+    _things_are_moved_as_allowed(options, vacuum)
+    best = options[0]
+    f = best["figures"]
+    assert f["run_out_clashes"] == 0
+    assert f["slabs_used"] == (18 if path == WALL_FILE else 7)
+    # A plan without any lifting or hand work is always there as well.
+    assert any(not o["lifting"] and not o["two_stage"] for o in options)
+    if vacuum == "yes":
+        assert best["unplaced"] == [] and f["hand_cuts"] == 0
+        by_hand = {q["piece"] for s in best["slabs"] for st in s["lifting_steps"]
+                   for q in st["lifted"] if q["how"] == "by_hand"}
+        assert f["parts_moved_aside"] == 0 and len(by_hand) == f["pieces_lifted_by_hand"]
+    else:
+        assert best["two_stage"] and f["hand_cuts"] <= (7 if path == WALL_FILE else 6)
+        for s in best["slabs"]:
+            assert not (s["hand_cuts"] and s["lifting_steps"])
+            assert all(h["extra_mm"] == 50 for h in s["hand_cuts"])

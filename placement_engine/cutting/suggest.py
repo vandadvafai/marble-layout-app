@@ -26,20 +26,23 @@ with:
   next to the best one without, when it places more pieces or saves a
   slab.
 
-What counts, in this order: all pieces placed, fewest slabs, fewest
-moves of the stone, fewest stops for lifting. Moving a part that still
-has pieces to be cut in it is a last resort: a plan that only lifts
-finished pieces comes first.
+* stops: finished pieces are lifted out of the blade's way, with the
+  machine vacuum or, when small, by hand; an unfinished part may be moved
+  aside with the machine vacuum only (sizes: see the ``vacuum_...`` rules);
+* two-stage plans: the saw cuts full strips without lifting or clashes,
+  then the pieces are cut to size by hand (``two_stage``). Offered when
+  that places more pieces or saves a slab.
 
-Every option is verified by the independent checker
-(``placement_engine.cutting.checker``) before it is returned. Every
-option is a SUGGESTION: ``approved`` is always false.
+What counts, in this order: all pieces placed, fewest slabs, fewest
+moves of the stone, fewest hand cuts, fewest stops, and then lifting
+smaller pieces.
 """
 
 from __future__ import annotations
 
 import itertools
 import math
+from dataclasses import dataclass
 from typing import Optional, Sequence
 
 from shapely.geometry import LineString, box
@@ -47,9 +50,9 @@ from shapely.prepared import prep
 
 from placement_engine.cutting import checker
 from placement_engine.cutting.cuts import (
+    MOVE_PART,
     CLASH,
     EPS,
-    MOVE_PART,
     POLICIES,
     POLICY_THROUGH,
     TOO_CLOSE,
@@ -72,6 +75,8 @@ from placement_engine.cutting.plan_models import (
     Cut,
     CutPart,
     DefectOut,
+    HandCut,
+    LiftedPiece,
     LiftingStep,
     OffcutOut,
     OptionFigures,
@@ -82,6 +87,7 @@ from placement_engine.cutting.plan_models import (
 )
 from placement_engine.cutting.plan_types import PieceSpec, SlabSpec, piece_key
 from placement_engine.cutting.rules import CuttingRules
+from placement_engine.cutting.two_stage import HandSeg, derive_two_stage, make_room
 from placement_engine.cutting.spread import spread_for_blade
 from placement_engine.cutting.shapes import (
     Bounds,
@@ -98,12 +104,18 @@ from placement_engine.cutting.shapes import (
 )
 
 Rect = tuple[float, float, float, float]
+Spacing = tuple[float, float]      # between neighbours, along x and along y
 
 OBJECTIVES = ("least_waste", "largest_offcut", "fewest_cuts")
 OBJECTIVE_APPROVAL = "with_approval"
 OBJECTIVE_LIFTING = "with_lifting"
-OBJECTIVE_MOVED_PART = "with_moved_part"
-CONFIRM = "Confirm with the factory"
+OBJECTIVE_TWO_STAGE = "two_stage"
+CHECK_GRIP = "check that the vacuum grips"
+LARGE_PIECE = "large piece, check the vacuum"
+POROUS = "porous surface"
+CHECK_WEIGHT = "weight not known, check it before lifting by hand"
+LINE_UP = "line up the cut again"
+MATCH_VEIN = "match the vein with the neighbouring piece"
 PATTERNS_SUPPORTED = ("random", "fixed", "vein_matched")
 
 # Free rectangles thinner than this are numerical dust, not stone.
@@ -136,6 +148,16 @@ class PatternNotSupported(ValueError):
     """The requested pattern is known but not built yet."""
 
 
+@dataclass(frozen=True)
+class Ways:
+    """What may be used when the blade would run into a piece."""
+
+    lift: bool = False       # stop, and lift with the machine vacuum or by hand
+    parts: bool = True       # also move an unfinished part aside
+    unsure: bool = True      # the vacuum also where nobody knows if it grips
+    by_hand: bool = False    # two-stage: finish by hand what the saw cannot reach
+
+
 # ---------------------------------------------------------------------------
 # Slab geometry (the same for every variant)
 # ---------------------------------------------------------------------------
@@ -155,10 +177,26 @@ class _SlabGeo:
     Plus the cutting frame the saw runs across, and the defects.
     """
 
-    def __init__(self, spec: SlabSpec, rules: CuttingRules) -> None:
+    def __init__(self, spec: SlabSpec, rules: CuttingRules,
+                 ways: Optional[Ways] = None) -> None:
+        ways = ways or Ways(lift=rules.may_move)
+        self.vacuum = rules.vacuum_for(spec.vacuum_ok, spec.finish)
+        self.lift = ways.lift
+        self.machine = ways.lift and (
+            self.vacuum == "yes" or ways.unsure and self.vacuum == "unknown")
+        self.porous = rules.is_porous(spec.finish)
+        # The sizes of an unfinished part that may be moved aside.
+        self.part_size = (
+            rules.vacuum_min_short_side_mm.value, rules.vacuum_max_long_side_mm.value,
+        ) if self.machine and ways.parts else None
+        self.by_hand = ways.by_hand and rules.may_finish_by_hand
+        # A clash can be solved in some way, so it does not rule out a
+        # position: the cut list decides.
+        self.flexible = self.lift or self.by_hand
         trim = rules.trim
         free = rules.free_outside
         self.spec = spec
+        self._stone_lines: dict[tuple, Optional[tuple[float, float]]] = {}
         self.usable: Bounds = (
             trim, trim, spec.length_mm - trim, spec.width_mm - trim,
         )
@@ -221,6 +259,18 @@ class _SlabGeo:
     def usable_ok(self) -> bool:
         return self.usable[2] > self.usable[0] and self.usable[3] > self.usable[1]
 
+    def how(self, w: float, h: float, rules: CuttingRules) -> Optional[str]:
+        """How a finished piece of this size is lifted; ``None`` = not."""
+        if self.machine and rules.vacuum_fits(w, h):
+            return "machine_vacuum"
+        if self.lift and rules.by_hand_ok(w, h, self.spec.thickness_mm, self.vacuum):
+            return "by_hand"
+        return None
+
+    def liftable(self, rects: Sequence[Rect], rules: CuttingRules):
+        """Whether a finished piece may be lifted, by its index."""
+        return lambda i: self.how(rects[i][2], rects[i][3], rules) is not None
+
     @property
     def has_free_room(self) -> bool:
         return self.free_zone != self.usable
@@ -240,20 +290,24 @@ class _SlabGeo:
         return cover_rects(area.difference(self.stone))
 
     def length_on_stone(self, orient: str, centre: float, start: float, end: float) -> float:
-        """How much of a line lies between the real stone edges."""
+        """How long the saw cuts: from stone edge to stone edge when the
+        outline is known."""
         if self.stone is None:
             return max(end - start, 0.0)
-        x0, y0, x1, y1 = self.stone.bounds
-        line = LineString(
-            [(x0 - 1.0, centre), (x1 + 1.0, centre)] if orient == "h"
-            else [(centre, y0 - 1.0), (centre, y1 + 1.0)]
-        )
-        met = self.stone.intersection(line)
-        if met.is_empty:
+        key = (orient, round(centre, 4))
+        if key not in self._stone_lines:
+            x0, y0, x1, y1 = self.stone.bounds
+            line = (
+                LineString([(x0 - 1.0, centre), (x1 + 1.0, centre)]) if orient == "h"
+                else LineString([(centre, y0 - 1.0), (centre, y1 + 1.0)])
+            )
+            hit = self.stone.intersection(line)
+            self._stone_lines[key] = None if hit.is_empty else (
+                (hit.bounds[0], hit.bounds[2]) if orient == "h" else (hit.bounds[1], hit.bounds[3]))
+        span = self._stone_lines[key]
+        if span is None:
             return 0.0
-        b = met.bounds
-        lo, hi = (b[0], b[2]) if orient == "h" else (b[1], b[3])
-        return max(min(end, hi) - max(start, lo), 0.0)
+        return max(min(end, span[1]) - max(start, span[0]), 0.0)
 
     def limits(self, rules: CuttingRules) -> CutLimits:
         return CutLimits(rules.cut_normal, rules.cut_max, self.length_on_stone)
@@ -269,8 +323,8 @@ class _SlabGeo:
 # ---------------------------------------------------------------------------
 
 
-def _inflate(r: Rect, by: float) -> Rect:
-    return (r[0] - by, r[1] - by, r[2] + 2 * by, r[3] + 2 * by)
+def _inflate(r: Rect, by: Spacing) -> Rect:
+    return (r[0] - by[0], r[1] - by[1], r[2] + 2 * by[0], r[3] + 2 * by[1])
 
 
 def _mr_subtract(free: list[Rect], o: Rect) -> list[Rect]:
@@ -366,7 +420,7 @@ class _SlabState:
         return cover
 
     def add_fixed(self, pi: int, p: PieceSpec, x: float, y: float, w: float,
-                  h: float, rot: int, blade: float, spacing: float) -> None:
+                  h: float, rot: int, blade: float, spacing: Spacing) -> None:
         """A vein-locked piece: it is where it is; the free space is
         whatever is left around it."""
         for r in self.record(pi, p, x, y, w, h, rot, blade):
@@ -391,7 +445,7 @@ class _SlabState:
 
     def commit(self, fi: int, pi: int, p: PieceSpec, x: float, y: float,
                pw: float, ph: float, rot: int, split: str, blade: float,
-               spacing: float) -> None:
+               spacing: Spacing) -> None:
         if self.maxrects:
             self.free = _mr_subtract(self.free, _inflate((x, y, pw, ph), spacing))
         else:
@@ -400,15 +454,16 @@ class _SlabState:
             # far corner of the piece (an offset strip is lost with it).
             foot_w = (x - fx) + pw
             foot_h = (y - fy) + ph
-            right_w = fw - foot_w - spacing
-            top_h = fh - foot_h - spacing
+            sx, sy = spacing
+            right_w = fw - foot_w - sx
+            top_h = fh - foot_h - sy
             opt_h = [
-                (fx + foot_w + spacing, fy, right_w, foot_h),
-                (fx, fy + foot_h + spacing, fw, top_h),
+                (fx + foot_w + sx, fy, right_w, foot_h),
+                (fx, fy + foot_h + sy, fw, top_h),
             ]
             opt_v = [
-                (fx + foot_w + spacing, fy, right_w, fh),
-                (fx, fy + foot_h + spacing, foot_w, top_h),
+                (fx + foot_w + sx, fy, right_w, fh),
+                (fx, fy + foot_h + sy, foot_w, top_h),
             ]
             if split == "h":
                 chosen = opt_h
@@ -455,7 +510,7 @@ def _best_candidate(
     p: PieceSpec,
     orients: Sequence[tuple[float, float, int]],
     rules: CuttingRules,
-    spacing: float,
+    spacing: Spacing,
     offsets: bool,
     fresh: bool,
     keep_clear: bool,
@@ -485,11 +540,11 @@ def _best_candidate(
     blade = rules.blade
     run_out = rules.run_out
     tol = rules.tolerance
-    may_move = rules.may_move
     needs_cuts = p.needs_straight_cuts
     cands = []
     for st in states:
         geo = st.geo
+        may_move = geo.flexible
         ux0, uy0, ux1, uy1 = geo.usable
         wx0, wy0, wx1, wy1 = st.work
         slab_area = st.spec.length_mm * st.spec.width_mm
@@ -541,11 +596,11 @@ def _best_candidate(
                             if near - EPS <= v and v + size <= near + room + EPS:
                                 at.add(v)
                 if offsets:
-                    if keep_clear and not may_move and run_out > spacing:
+                    if keep_clear and not may_move and run_out > max(spacing):
                         if fx > wx0 + EPS:
-                            xs.add(fx - spacing + run_out)
+                            xs.add(fx - spacing[0] + run_out)
                         if fy > wy0 + EPS:
-                            ys.add(fy - spacing + run_out)
+                            ys.add(fy - spacing[1] + run_out)
                     for dx, dy, dw, dh in steps:
                         if fx < dx + dw < fx + fw:
                             xs.add(dx + dw)
@@ -625,7 +680,7 @@ def _best_candidate(
         )
         if state == TOO_CLOSE:
             continue
-        if state == CLASH and not may_move:
+        if state == CLASH and not geo.flexible:
             if keep_clear:
                 continue
             if fallback is None:
@@ -636,7 +691,7 @@ def _best_candidate(
 
 
 def _fits_empty(
-    st: _SlabState, p: PieceSpec, orients, rules: CuttingRules, spacing: float,
+    st: _SlabState, p: PieceSpec, orients, rules: CuttingRules, spacing: Spacing,
 ) -> bool:
     empty = _SlabState(0, st.geo, st.zone, st.maxrects, st.allow_ask)
     empty.seal()
@@ -648,7 +703,7 @@ def _fits_empty(
 
 def _reason(
     p: PieceSpec, targets: Sequence[_SlabState], orients, rules: CuttingRules,
-    spacing: float, pieces: Sequence[PieceSpec], keep_clear: bool,
+    spacing: Spacing, pieces: Sequence[PieceSpec], keep_clear: bool,
 ) -> str:
     size = f"{p.length_mm:g} x {p.width_mm:g} mm"
     pinned = p.slab_id is not None
@@ -718,7 +773,8 @@ def _reason(
     clear = (
         f" while keeping the blade and its {rules.run_out:g} mm run-out "
         "clear of every piece"
-        if keep_clear and rules.run_out > 0 and not rules.may_move else ""
+        if keep_clear and rules.run_out > 0 and not all(st.geo.flexible for st in targets)
+        else ""
     )
     if pinned:
         st = targets[0]
@@ -744,7 +800,7 @@ def _run_variant(
     floating: Sequence[int],
     fixed: Sequence[tuple[int, int, float, float, float, float, int]],
     rules: CuttingRules,
-    spacing: float,
+    spacing: Spacing,
     order: "str | Sequence[int]",
     split: str,
     keep_clear: bool,
@@ -752,6 +808,7 @@ def _run_variant(
     allow_ask: bool = False,
     large_first: bool = False,
     align: str = "",
+    all_or_nothing: bool = False,
 ):
     """One way of placing the pieces. ``zone`` says how far out a piece
     may go (0 usable rectangle, 1 plus the free allowance, 2 as far as
@@ -811,6 +868,9 @@ def _run_variant(
             )
             if found is not None:
                 break
+        if found is None and all_or_nothing:
+            unplaced.append((pi, ""))
+            break
         if found is None:
             unplaced.append((pi, _reason(
                 p, targets, orients, rules, spacing, pieces, keep_clear,
@@ -1168,49 +1228,107 @@ def cut_models(
 
 def lifting_models(
     steps: Sequence[LiftStep], cuts: Sequence[CutSeg], rects: Sequence[Rect],
-    labels: Sequence[str], run_out: float,
+    labels: Sequence[str], rules: CuttingRules, geo: _SlabGeo,
 ) -> list[LiftingStep]:
-    """The stops, in words, with the cuts each one makes room for."""
+    """The stops, in words: what is moved, how, its size and its weight,
+    and the cuts it makes room for."""
     out: list[LiftingStep] = []
     # Two steps after the same cut are one stop.
     stops = sorted({step.after for step in steps})
+
+    def moved(piece: Optional[str], w: float, h: float, how: str) -> LiftedPiece:
+        kg = rules.weight_kg(w, h, geo.spec.thickness_mm)
+        return LiftedPiece(
+            piece=piece, how=how, length_mm=round(w, 3), width_mm=round(h, 3),
+            weight_kg=None if kg is None else round(kg, 1),
+            large_piece=how == "machine_vacuum" and rules.is_large(w, h),
+            check_weight=how == "by_hand" and kg is None,
+        )
+
     for step in steps:
+        aside = step.action == MOVE_PART
         until = next((a for a in stops if a > step.after), len(cuts))
         names = [labels[i] for i in step.pieces]
         room: list[int] = []
         for m in range(step.after, len(cuts)):
             c = cuts[m]
             # What this step took out of the cut's way.
-            if step.action == MOVE_PART:
-                freed = set(c.gone)
-                bare = CutSeg(c.orient, c.band_lo, c.start, c.end, c.blade)
-            else:
-                freed = set(step.pieces)
-                bare = CutSeg(c.orient, c.band_lo, c.start, c.end, c.blade,
-                              start_on_edge=c.start_on_edge, end_on_edge=c.end_on_edge)
+            freed = set(c.gone) if aside else set(step.pieces)
+            bare = CutSeg(
+                c.orient, c.band_lo, c.start, c.end, c.blade,
+                start_on_edge=not aside and c.start_on_edge,
+                end_on_edge=not aside and c.end_on_edge,
+            )
             if any(touches_any(strip, [rects[i] for i in freed])
-                   for strip in bare.run_out_rects(run_out)):
+                   for strip in bare.run_out_rects(rules.run_out)):
                 room.append(m + 1)
-        if step.action == MOVE_PART:
+        if aside:
             room = [m for m in room if m <= until] or room
-        going_on = f"then continue with cut {step.after + 1}." if step.after < len(cuts) else ""
-        if step.action == MOVE_PART:
-            text = (
-                f"After cut {step.after}: STOP. No piece in the way is finished yet. "
-                f"Move the part with {', '.join(names) or 'no whole piece'} (separated by cut "
-                f"{(step.along or 0) + 1}) at least {run_out:g} mm away from the rest, "
-                f"{going_on} It is cut there afterwards: set the saw to the "
-                "stone again before its cuts."
-            )
+            x0, y0, x1, y1 = step.stone
+            lifted = [moved(None, x1 - x0, y1 - y0, "machine_vacuum")]
         else:
-            text = (
-                f"After cut {step.after}: STOP. Lift {', '.join(names)} "
-                f"(already cut free), {going_on}"
-            )
+            lifted = [
+                moved(labels[i], rects[i][2], rects[i][3],
+                      geo.how(rects[i][2], rects[i][3], rules) or "by_hand")
+                for i in step.pieces
+            ]
+        text = [f"After cut {step.after}: STOP."]
+        for how, words in (("machine_vacuum", "With the machine vacuum"), ("by_hand", "By hand")):
+            these = [q for q in lifted if q.how == how]
+            if not these:
+                continue
+            what = ", ".join(_moved_words(q, geo.porous) for q in these)
+            if aside:
+                text.append(
+                    f"{words} move the unfinished part with {', '.join(names)} aside, {what}, "
+                    f"separated by cut {step.along + 1}. It is cut there: line up the saw first.")
+            else:
+                text.append(f"{words} lift {what}, already cut free.")
+        text.append(f"Move it {rules.run_out:g} mm away" + (
+            f", then continue with cut {step.after + 1}." if step.after < len(cuts) else "."))
         out.append(LiftingStep(
-            stop=stops.index(step.after) + 1, after_cut=step.after, action=step.action, pieces=names,
-            along_cut=None if step.along is None else step.along + 1,
-            makes_room_for=room, text=text.strip(),
+            stop=stops.index(step.after) + 1, after_cut=step.after, action=step.action,
+            pieces=names, lifted=lifted, makes_room_for=room, text=" ".join(text),
+            along_cut=step.along + 1 if aside else None,
+            part_mm=tuple(round(v, 3) for v in step.stone) if aside else None,
+        ))
+    return out
+
+
+def _moved_words(q: LiftedPiece, porous: bool) -> str:
+    facts = [
+        f"{q.length_mm:g} x {q.width_mm:g} mm",
+        "weight not known" if q.weight_kg is None else f"{q.weight_kg:.0f} kg",
+    ]
+    if q.large_piece:
+        facts.append(LARGE_PIECE)
+    if q.how == "machine_vacuum" and porous:
+        facts.append(POROUS)
+    if q.check_weight:
+        facts[1] = CHECK_WEIGHT
+    text = ", ".join(facts)
+    return f"{q.piece} ({text})" if q.piece else text
+
+
+def hand_models(
+    hand: Sequence[HandSeg], rects: Sequence[Rect], labels: Sequence[str], extra: float,
+) -> list[HandCut]:
+    out: list[HandCut] = []
+    for n, h in enumerate(sorted(
+        hand, key=lambda h: (labels[h.piece], h.side, h.start),
+    ), start=1):
+        at = round(h.at, 3)
+
+        def point(along: float) -> tuple[float, float]:
+            return (round(along, 3), at) if h.orient == "h" else (at, round(along, 3))
+
+        out.append(HandCut(
+            number=n, orientation="horizontal" if h.orient == "h" else "vertical",
+            start_mm=point(h.start), end_mm=point(h.end),
+            length_mm=round(h.end - h.start, 3), extra_mm=extra,
+            piece=labels[h.piece], side=h.side,
+            piece_length_mm=round(rects[h.piece][2], 3),
+            piece_width_mm=round(rects[h.piece][3], 3),
         ))
     return out
 
@@ -1236,14 +1354,15 @@ def count_clashes(
 
 def offcut_models(
     geo: _SlabGeo, taken: Sequence[Rect], cuts: Sequence[CutSeg],
-    rules: CuttingRules,
+    rules: CuttingRules, extra: Sequence[Rect] = (),
 ) -> list[OffcutOut]:
     spec = geo.spec
     if not geo.usable_ok:
         return []
     ux0, uy0, ux1, uy1 = geo.usable
     usable = (ux0, uy0, ux1 - ux0, uy1 - uy0)
-    obstacles: list[Rect] = list(taken)
+    # The extra stone of a side finished by hand is waste, not an offcut.
+    obstacles: list[Rect] = [*taken, *extra]
     obstacles.extend(c.kerf_rect() for c in cuts)
     for c in cuts:
         obstacles.extend(c.run_out_rects(rules.run_out))
@@ -1275,7 +1394,7 @@ def build_slab_plan(
     geo: Optional[_SlabGeo] = None,
     moves: Optional[dict[str, tuple[float, float]]] = None,
     allow_partial: bool = False,
-    may_move_parts: bool = True,
+    ways: Optional[Ways] = None,
 ) -> tuple[Optional[SlabPlan], list[str]]:
     """Full plan for one slab from ``(piece, x, y, w, h, rotation)``
     placements. Returns ``(None, problems)`` if the layout cannot be cut.
@@ -1284,11 +1403,12 @@ def build_slab_plan(
     With ``allow_partial`` (a plan drawn by hand) the cuts that can be
     made are returned next to the problems.
     """
-    geo = geo or _SlabGeo(spec, rules)
+    geo = geo or _SlabGeo(spec, rules, ways)
     moves = moves or {}
     shapes = []
     rects: list[Rect] = []
     rect_labels: list[str] = []
+    locked: set[int] = set()
     rect_no: list[Optional[int]] = []
     blockers: list[Rect] = []
     for p, x, y, w, h, rot in placed:
@@ -1296,6 +1416,8 @@ def build_slab_plan(
         shapes.append(shape)
         rect_no.append(len(rects) if p.needs_straight_cuts else None)
         if p.needs_straight_cuts:
+            if p.vein_locked:
+                locked.add(len(rects))
             rects.append((x, y, w, h))
             rect_labels.append(p.key)
         else:
@@ -1306,16 +1428,28 @@ def build_slab_plan(
     )
     limits = geo.limits(rules)
     steps: list[LiftStep] = []
-    if rules.may_move:
+    hand: list[HandSeg] = []
+    args = (geo.frame, rects, rules.blade, rules.run_out)
+    if geo.lift:
         cuts, steps, problems = derive_cuts_lifting(
-            geo.frame, rects, rules.blade, rules.run_out, policy, max_len,
-            rules.run_out_is_hard, blockers, allow_partial, limits, may_move_parts,
+            *args, policy, max_len, rules.run_out_is_hard, blockers,
+            allow_partial and not geo.by_hand, limits, geo.liftable(rects, rules),
+            geo.part_size,
         )
     else:
         cuts, problems = derive_cuts(
-            geo.frame, rects, rules.blade, rules.run_out, policy, max_len,
-            rules.run_out_is_hard, blockers, allow_partial, limits,
+            *args, policy, max_len, rules.run_out_is_hard, blockers,
+            allow_partial and not geo.by_hand, limits,
         )
+    if problems and geo.by_hand:
+        cuts, hand, tight = derive_two_stage(
+            *args, rules.hand_gap, blockers, limits, max_len, locked)
+        steps = []
+        if not tight:
+            problems = []
+        elif allow_partial:
+            problems = [_too_tight(t, rules.hand_gap) for t in tight]
+    two_stage = bool(hand)
     problems = [_name_pieces(msg, rect_labels) for msg in problems]
     if problems and not allow_partial:
         return None, problems
@@ -1327,7 +1461,8 @@ def build_slab_plan(
         pieces_out.append(piece_model(p, geo, x, y, w, h, rot, rules, moves.get(p.key)))
     clashes = count_clashes(cuts, shapes, rules.run_out, rect_no)
     cuts_out = cut_models(cuts, rect_labels, rects, geo, limits)
-    lifting = lifting_models(steps, cuts, rects, rect_labels, rules.run_out)
+    lifting = lifting_models(steps, cuts, rects, rect_labels, rules, geo)
+    hand_out = hand_models(hand, rects, rect_labels, rules.hand_gap)
 
     slab_area = spec.length_mm * spec.width_mm
     slab_warnings: list[str] = []
@@ -1364,17 +1499,28 @@ def build_slab_plan(
                if not rules.run_out_is_hard else "")
         )
     slab_warnings.extend(step.text for step in lifting)
-    to_confirm = any(step.action == MOVE_PART for step in lifting)
-    if to_confirm:
+    by_vacuum = any(q.how == "machine_vacuum" for step in lifting for q in step.lifted)
+    check_grips = by_vacuum and geo.vacuum == "unknown"
+    if check_grips:
         slab_warnings.append(
-            f"{CONFIRM}: on this slab an unfinished part has to be moved aside."
+            f"{CHECK_GRIP[0].upper()}{CHECK_GRIP[1:]}: it is not known whether it "
+            "can hold this surface."
         )
+    if two_stage:
+        slab_warnings.append(
+            f"Two stages: the saw makes the {len(cuts_out)} numbered cut(s), then "
+            f"{len(hand_out)} side(s) are finished by hand. At least "
+            f"{rules.hand_gap:g} mm of extra stone is left on each of those sides."
+        )
+    match_vein = any(p.vein_locked for p, *_ in placed) and any(c.stone_moves for c in cuts_out)
     for c in cuts_out:
         if c.stone_moves:
             slab_warnings.append(
                 f"Cut {c.order} is {c.machine_length_mm:.0f} mm long, over the "
                 f"machine's {rules.cut_max:g} mm: cut it in {len(c.parts)} parts "
-                f"and move the stone {c.stone_moves} time(s)."
+                f"and move the stone {c.stone_moves} time(s) with the hand vacuum. Its "
+                f"position is lost: {LINE_UP}"
+                + (f", and {MATCH_VEIN}." if match_vein else ".")
             )
         elif c.near_machine_limit:
             slab_warnings.append(
@@ -1405,10 +1551,13 @@ def build_slab_plan(
             if spec.outline else None
         ),
         pieces=pieces_out, cuts=cuts_out,
+        two_stage=two_stage, hand_cuts=hand_out,
         lifting_steps=lifting, lifting_stops=len({step.after_cut for step in lifting}),
-        confirm_with_factory=to_confirm,
+        vacuum_ok=geo.vacuum, thickness_mm=spec.thickness_mm,
+        check_vacuum_grips=check_grips, porous_surface=by_vacuum and geo.porous,
+        match_vein=match_vein,
         stone_moves=sum(c.stone_moves for c in cuts_out),
-        offcuts=offcut_models(geo, rects + blockers, cuts, rules),
+        offcuts=offcut_models(geo, rects + blockers, cuts, rules, [h.strip for h in hand]),
         defects=[
             DefectOut(
                 id=d.defect_id, type=d.type, action=d.action,
@@ -1435,6 +1584,14 @@ def build_slab_plan(
     ), problems
 
 
+def _too_tight(t, extra: float) -> str:
+    who = " and ".join(f"piece #{i}" for i in (t.low, t.high) if i is not None)
+    return (
+        f"{who or 'a vein-locked piece'} would run into another piece and cannot be "
+        f"finished by hand: {extra:g} mm of extra stone is needed beside it"
+    )
+
+
 def _name_pieces(message: str, labels: Sequence[str]) -> str:
     for i in sorted(range(len(labels)), reverse=True):
         message = message.replace(f"piece #{i}", f"piece {labels[i]}")
@@ -1448,6 +1605,7 @@ def option_figures(slabs: Sequence[SlabPlan], unplaced_count: int) -> OptionFigu
     reusable = sum(
         o.area_m2 for s in slabs for o in s.offcuts if o.classification in REUSABLE
     )
+    lifts = [q for s in slabs for step in s.lifting_steps for q in step.lifted]
     return OptionFigures(
         pieces_placed=sum(len(s.pieces) for s in slabs),
         pieces_not_placed=unplaced_count,
@@ -1474,9 +1632,14 @@ def option_figures(slabs: Sequence[SlabPlan], unplaced_count: int) -> OptionFigu
         ),
         slabs_needing_approval=sum(1 for s in slabs if s.needs_approval),
         lifting_stops=sum(s.lifting_stops for s in slabs),
+        largest_lift_m2=round(max(
+            (q.length_mm * q.width_mm / 1e6 for q in lifts), default=0.0), 4),
+        heaviest_lift_kg=max(
+            (q.weight_kg for q in lifts if q.weight_kg is not None), default=None),
+        pieces_lifted_by_hand=sum(q.how == "by_hand" for q in lifts),
         parts_moved_aside=sum(
-            1 for s in slabs for step in s.lifting_steps if step.action == MOVE_PART
-        ),
+            step.action == "move_part" for s in slabs for step in s.lifting_steps),
+        hand_cuts=sum(len(s.hand_cuts) for s in slabs),
         stone_moves=sum(s.stone_moves for s in slabs),
         cuts_near_machine_limit=sum(
             1 for s in slabs for c in s.cuts if c.near_machine_limit
@@ -1553,6 +1716,21 @@ def _prescreen(
     return plannable, rejected
 
 
+def _no_way_out(geo: _SlabGeo, rules: CuttingRules) -> str:
+    """Why a clash between vein-locked pieces cannot be solved."""
+    if not geo.lift:
+        return ""
+    if geo.vacuum == "no":
+        why = (f"finish {geo.spec.finish!r}" if geo.spec.finish and rules.vacuum_for(
+            None, geo.spec.finish) == "no" else "vacuum_ok is no")
+        return (
+            f" The machine vacuum cannot hold this slab ({why}), no finished piece in "
+            "the way is light enough to lift by hand, and a vein-locked piece is never "
+            "finished by hand."
+        )
+    return " Lifting pieces or moving a part aside does not solve it."
+
+
 def _designer_may_cover(d) -> bool:
     """A blue sticker. Not a polygon: that is the shape of stone that has
     broken off, and there is nothing there to cut."""
@@ -1561,7 +1739,7 @@ def _designer_may_cover(d) -> bool:
 
 def _lock_pieces(
     geos: Sequence[_SlabGeo], pieces: Sequence[PieceSpec],
-    plannable: Sequence[int], rules: CuttingRules, may_move_parts: bool = True,
+    plannable: Sequence[int], rules: CuttingRules,
 ):
     """Put the vein-locked pieces where they are.
 
@@ -1660,14 +1838,21 @@ def _lock_pieces(
             if reason is None and hard:
                 rect = (x, y, w, h)
                 cover = [rect] if p.needs_straight_cuts else cover_rects(shape)
-                if rules.may_move:
-                    _cuts, _steps, problems = derive_cuts_lifting(
-                        geo.frame,
-                        probe_rects + ([rect] if p.needs_straight_cuts else []),
-                        blade, rules.run_out,
-                        blockers=probe_blockers + ([] if p.needs_straight_cuts else cover),
-                        may_move_parts=may_move_parts,
-                    )
+                if geo.flexible:
+                    # Vein-locked pieces are never finished by hand, so the
+                    # saw has to do all their sides, lifting or not.
+                    all_rects = probe_rects + ([rect] if p.needs_straight_cuts else [])
+                    all_blockers = probe_blockers + ([] if p.needs_straight_cuts else cover)
+                    if geo.lift:
+                        _cuts, _steps, problems = derive_cuts_lifting(
+                            geo.frame, all_rects, blade, rules.run_out,
+                            blockers=all_blockers, liftable=geo.liftable(all_rects, rules),
+                            part_size=geo.part_size,
+                        )
+                    else:
+                        _cuts, problems = derive_cuts(
+                            geo.frame, all_rects, blade, rules.run_out, blockers=all_blockers,
+                        )
                     clash = bool(problems)
                 elif p.needs_straight_cuts:
                     clash = placement_state(
@@ -1685,6 +1870,7 @@ def _lock_pieces(
                         f"With the other locked pieces on slab {sid!r} a cut "
                         f"would run into a piece within the {rules.run_out:g} mm "
                         "blade run-out, which is a hard rule in this request."
+                        + _no_way_out(geo, rules)
                     )
                 else:
                     probe.record(pi, p, x, y, w, h, rot, blade)
@@ -1723,19 +1909,30 @@ def suggest_cut_plans(
     if pattern not in PATTERNS_SUPPORTED:
         raise PatternNotSupported(f"Pattern {pattern!r} is not supported yet.")
     rules = rules or CuttingRules()
-    if not rules.may_move:
-        return _suggest(slabs, pieces, rules, max_options, piece_spacing_mm, pattern)
-    still = rules.with_overrides({"pieces_can_be_moved_between_cuts": {
-        "value": False, "status": rules.pieces_can_be_moved_between_cuts.status,
-    }})
-    without = _suggest(slabs, pieces, still, max_options, piece_spacing_mm, pattern)
-    lifted = _suggest(slabs, pieces, rules, 3, piece_spacing_mm, pattern)
+    spacing = max(rules.blade, piece_spacing_mm or 0.0)
+
+    def run(ways: Ways, how_many: int = 3, beat=None) -> list[PlanOption]:
+        return _suggest(slabs, pieces, rules, how_many, spacing, pattern, ways, beat)
+
+    vacuum = {rules.vacuum_for(s.vacuum_ok, s.finish) for s in slabs if s.cleared}
+    plain = run(Ways(), max_options)
+    base = plain[0]
 
     def rank(o: PlanOption) -> tuple[int, int]:
         return o.figures.pieces_not_placed, o.figures.slabs_used
 
-    def best_of(options: Sequence[PlanOption]) -> Optional[PlanOption]:
-        return min(options, key=lambda o: (o.needs_approval, *rank(o)), default=None)
+    def order(o: PlanOption) -> tuple:
+        return (o.needs_approval, *rank(o), *_effort(o.figures))
+
+    hopeless = len(_prescreen(slabs, pieces, rules, pattern)[1])
+    fewest = _fewest_slabs(slabs, pieces, rules)
+
+    def can_gain(o: PlanOption) -> bool:
+        return o.figures.pieces_not_placed > hopeless or o.figures.slabs_used > fewest
+
+    def better(options: Sequence[PlanOption], than: PlanOption) -> Optional[PlanOption]:
+        """The best one, if it places more pieces or saves a slab."""
+        return min((o for o in options if rank(o) < rank(than)), key=order, default=None)
 
     def gains(o: PlanOption, over: PlanOption) -> str:
         more = over.figures.pieces_not_placed - o.figures.pieces_not_placed
@@ -1745,55 +1942,107 @@ def suggest_cut_plans(
             + ([f"saves {fewer} slab(s)"] if fewer > 0 else [])
         )
 
-    def offer(o: PlanOption, objective: str, over: PlanOption, **extra) -> PlanOption:
-        return o.model_copy(update={
-            "objective": objective,
+    def offer(o: PlanOption, over: PlanOption) -> PlanOption:
+        f = o.figures
+        update: dict = {
+            "objective": OBJECTIVE_TWO_STAGE if o.two_stage else OBJECTIVE_LIFTING,
             "also_best_for": [n for n in dict.fromkeys((o.objective, *o.also_best_for))
                               if n != OBJECTIVE_APPROVAL],
-            "lifting_reason": (
+        }
+        if o.lifting:
+            hand = f.pieces_lifted_by_hand
+            update["lifting_reason"] = (
                 f"With lifting {gains(o, over)}: the operator stops the blade "
-                f"{o.figures.lifting_stops} time(s)."
-            ), **extra,
-        })
-
-    # Offered only when it places more pieces or saves a slab.
-    base = without[0]
-    lifted = [o for o in lifted if o.lifting and rank(o) < rank(base)]
-    found = best_of(lifted)
-    if found is None:
-        return without
-    moved: Optional[PlanOption] = None
-    if found.confirm_with_factory:
-        # The factory has not confirmed moving an unfinished part aside.
-        # Look for the best plan that only lifts finished pieces; the other
-        # one is offered next to it if it still gains something.
-        moved = found
-        found = best_of([
-            o for o in (*lifted, *_suggest(
-                slabs, pieces, rules, 3, piece_spacing_mm, pattern, may_move_parts=False,
-            ))
-            if o.lifting and not o.confirm_with_factory and rank(o) < rank(base)
-        ])
-        safe = found or base
-        if rank(moved) < rank(safe):
-            moved = offer(
-                moved, OBJECTIVE_MOVED_PART, base,
-                confirm_reason=(
-                    f"{CONFIRM}: an unfinished part has to be moved aside "
-                    f"{moved.figures.parts_moved_aside} time(s). Compared with the best "
-                    f"plan without that, it {gains(moved, safe)}."
-                ),
+                f"{f.lifting_stops} time(s)"
+                + (f"; {hand} piece(s) come off by hand." if hand else ".")
             )
-        else:
-            moved = None
-    options = list(without)
-    if found is not None:
-        # Nothing to approve comes first.
-        asks = found.figures.pieces_needing_approval > base.figures.pieces_needing_approval
-        options.insert(1 if asks else 0, offer(found, OBJECTIVE_LIFTING, base))
-    if moved is not None:
-        options.insert(2 if options[0] is base and found is not None else 1, moved)
+        if o.two_stage:
+            update["two_stage_reason"] = (
+                f"In two stages {gains(o, over)}: after the saw, {f.hand_cuts} side(s) "
+                "are finished by hand."
+            )
+        return o.model_copy(update=update)
+
+    if not can_gain(base):
+        return plain
+    def best_lifting(unsure: bool) -> Optional[PlanOption]:
+        """Finished pieces first. An unfinished part is moved aside, and
+        sides are finished by hand, only when that gains something more."""
+        best = None
+        machine = vacuum & ({"yes", "unknown"} if unsure else {"yes"})
+        for ways in (
+            Ways(lift=True, parts=False, unsure=unsure),
+            Ways(lift=True, unsure=unsure),
+            Ways(lift=True, by_hand=True, parts=False, unsure=unsure),
+        ):
+            if best is not None and not can_gain(best):
+                break
+            if ways.parts and not machine:
+                continue                         # the same as without parts
+            if ways.by_hand and not rules.may_finish_by_hand:
+                continue
+            if not machine and not ways.by_hand and rules.may_finish_by_hand:
+                continue                         # part of the last search
+            best = better([o for o in run(ways, beat=rank(best or base)) if o.lifting or o.two_stage],
+                          best or base) or best
+        return best
+
+    lifted = best_lifting(True) if rules.may_move else None
+    # Nobody knows whether the vacuum grips: also the best plan without it.
+    without = None
+    if lifted is not None and lifted.check_vacuum_grips:
+        without = best_lifting(False)
+    elif not rules.may_move and "no" in vacuum and rules.may_finish_by_hand:
+        without = better([o for o in run(Ways(by_hand=True), beat=rank(base)) if o.two_stage], base)
+
+    options = list(plain)
+    for o in (without, lifted):
+        if o is not None:
+            asks = o.figures.pieces_needing_approval > base.figures.pieces_needing_approval
+            options.insert(int(asks), offer(o, base))
     return options[:max(1, min(max_options, 3))]
+
+
+def _effort(f: OptionFigures) -> tuple:
+    """What the work costs, in the factory's order: stone moves, hand
+    cuts, stops. After that fewer unfinished parts to move, and smaller
+    pieces to lift."""
+    return (f.stone_moves, f.hand_cuts, f.lifting_stops, f.parts_moved_aside,
+            f.largest_lift_m2)
+
+
+def _fewest_slabs(
+    slabs: Sequence[SlabSpec], pieces: Sequence[PieceSpec], rules: CuttingRules,
+) -> int:
+    """No plan with all these pieces can use fewer slabs than this."""
+    room: dict[Optional[str], list[float]] = {}
+    for s in slabs:
+        if s.cleared:
+            g = _SlabGeo(s, rules)
+            x0, y0, x1, y1 = g.extended
+            room.setdefault(s.slab_group, []).append(
+                max(x1 - x0 + 2 * rules.tolerance, 0.0) * max(y1 - y0 + 2 * rules.tolerance, 0.0))
+
+    def needed(area: float, sizes: Sequence[float]) -> int:
+        n = 0
+        for size in sorted(sizes, reverse=True):
+            if area <= 1.0:
+                break
+            area -= size
+            n += 1
+        return n
+
+    def area(ps) -> float:
+        return sum(polygon_area(p.outline) if p.outline and not p.cut_whole
+                   else p.length_mm * p.width_mm for p in ps)
+
+    groups = {p.required_group for p in pieces} - {None}
+    return max(
+        needed(area(pieces), [a for sizes in room.values() for a in sizes]),
+        sum(needed(area(p for p in pieces if p.required_group == g), room.get(g, ()))
+            for g in groups),
+        len({p.slab_id for p in pieces if p.slab_id is not None}),
+    )
 
 
 def _suggest(
@@ -1801,27 +2050,33 @@ def _suggest(
     pieces: Sequence[PieceSpec],
     rules: CuttingRules,
     max_options: int,
-    piece_spacing_mm: Optional[float],
+    gap: float,
     pattern: str,
-    may_move_parts: bool = True,
+    ways: Ways,
+    beat: Optional[tuple[int, int]] = None,
 ) -> list[PlanOption]:
-    """The options for one way of working: without lifting, or with it
-    when ``rules.may_move``. ``may_move_parts=False``: with lifting, but
-    no unfinished part is moved aside."""
-    spacing = max(rules.blade, piece_spacing_mm or 0.0)
-    geos = [_SlabGeo(s, rules) for s in slabs]
+    """The options for one way of working. ``gap`` is the space between
+    two neighbours that the saw parts. ``beat``: only plans that leave out
+    fewer pieces, or as many on fewer slabs, are of any use; the search for
+    others stops early, and the result may be empty."""
+    geos = [_SlabGeo(s, rules, ways) for s in slabs]
+    # Two sides finished by hand that face each other each need their own
+    # extra stone. In a strip that is so along the strip, not across it.
+    wide = 2 * rules.hand_gap
+    spacings: tuple[Spacing, ...] = ((gap, gap),)
+    if ways.by_hand:
+        spacings += ((wide, gap), (gap, wide))
     plannable, rejected = _prescreen(slabs, pieces, rules, pattern)
     fixed, locked_out, floating, moves = _lock_pieces(
-        geos, pieces, plannable, rules, may_move_parts,
+        geos, pieces, plannable, rules,
     )
     rejected = rejected + locked_out
 
     # Keep the blade run-out clear, or pack tight and count the clashes.
-    # With lifting both are tried: a layout kept clear needs no stops.
-    if rules.run_out <= 0 or rules.run_out_is_hard and not rules.may_move:
-        clear_modes: tuple[bool, ...] = (True,)
-    else:
-        clear_modes = (True, False)
+    # (Where pieces are lifted or finished by hand the cut list decides.)
+    clear_modes: tuple[bool, ...] = (
+        (True,) if rules.run_out <= 0 or rules.run_out_is_hard else (True, False)
+    )
 
     # How far out a piece may go, and whether it may lie over a defect
     # marked "ask": (zone, allow_ask). The last one is what needs approval.
@@ -1843,15 +2098,43 @@ def _suggest(
     seen_layouts: set[tuple] = set()
     n = 0
 
-    def slab_plan(st: _SlabState, layout, policy: str):
-        key = (st.idx, layout, policy)
+    max_len = (
+        rules.max_cut_length_mm.value
+        if rules.max_cut_length_mm.kind == "never_break" else None
+    )
+    roomy: dict[tuple, list] = {}
+    # The best (pieces left out, slabs) so far, without and with approval.
+    reached: dict[bool, tuple[int, int]] = {}
+
+    def useless(left_out: int, used: int, asks: bool) -> bool:
+        """Cutting a layout can only leave out more pieces, never fewer."""
+        now = (left_out + len(rejected), used)
+        return beat is not None and (now >= beat or now > reached.get(asks, now))
+
+    def slab_plan(si: int, layout, policy: str) -> Optional[SlabPlan]:
+        key = (si, layout, policy)
         if key not in slab_cache:
             slab_cache[key] = build_slab_plan(
-                st.spec,
+                geos[si].spec,
                 [(pieces[pi], x, y, w, h, rot) for pi, x, y, w, h, rot in layout],
-                rules, policy, st.geo, moves, may_move_parts=may_move_parts,
+                rules, policy, geos[si], moves,
             )
         return slab_cache[key][0]
+
+    def cut_it(si: int, layout, policy: str, zone: int, allow_ask: bool, apart: bool = True):
+        """``(layout, plan)``. Pieces may be moved apart a little to leave
+        the extra stone for finishing by hand (``apart``). No plan = ``None``."""
+        plan = slab_plan(si, layout, policy)
+        if plan is not None or not geos[si].by_hand or not apart:
+            return layout, plan
+        key = (si, layout, zone, allow_ask)
+        if key not in roomy:
+            roomy[key] = _with_room_for_hand_cuts(
+                geos[si], pieces, layout, rules, max_len, zone, allow_ask)
+        # Which policy is asked for makes no difference to a two-stage slab.
+        found = [(new, slab_plan(si, new, POLICY_THROUGH)) for new in roomy[key]]
+        found = [(new, plan) for new, plan in found if plan is not None]
+        return min(found, key=lambda f: effort(f[1]), default=(layout, None))
 
     def add_candidate(layouts, plans, all_unplaced, unused, **extra) -> dict:
         nonlocal n
@@ -1868,7 +2151,7 @@ def _suggest(
         n += 1
         return cand
 
-    def try_variant(zone, allow_ask, keep_clear, large_first, order, split) -> None:
+    def try_variant(zone, allow_ask, keep_clear, large_first, order, split, spacing) -> None:
         states, unplaced = _run_variant(
             geos, pieces, floating, fixed, rules, spacing, order,
             split, keep_clear, zone, allow_ask, large_first,
@@ -1879,6 +2162,7 @@ def _suggest(
         if layout_sig in seen_layouts:
             return
         seen_layouts.add(layout_sig)
+        used, asks = len(layout_sig), zone == 2 or allow_ask
         for policy in policies:
             plans: list[SlabPlan] = []
             layouts = []
@@ -1886,15 +2170,16 @@ def _suggest(
             for st in states:
                 if not st.placed:
                     continue
+                if useless(len(unplaced) + len(dropped), used, asks):
+                    break
                 layout = tuple(sorted(st.placed))
-                plan = slab_plan(st, layout, policy)
-                if plan is None and not may_move_parts:
+                layout, plan = cut_it(st.idx, layout, policy, zone, allow_ask)
+                if plan is None and st.geo.flexible:
                     # The same pieces may still fit in another way.
-                    layout, plan, out = fit_most(st.idx, layout, zone, allow_ask)
-                    dropped += [(pi, (
-                        f"On slab {st.spec.slab_id!r} it can only be cut if an "
-                        "unfinished part is moved aside."
-                    )) for pi in out]
+                    layout, plan, out = fit_most(
+                        st.idx, layout, zone, allow_ask,
+                        not useless(len(unplaced) + len(dropped) + 1, used, asks))
+                    dropped += [(pi, _left_out(st.geo, rules)) for pi in out]
                 if plan is None:
                     break
                 plans.append(plan)
@@ -1905,13 +2190,11 @@ def _suggest(
                     [st.spec.slab_id for st in states if not st.placed],
                     zone=zone, allow_ask=allow_ask,
                 )
+                rank = (len(rejected) + len(unplaced) + len(dropped), used)
+                reached[asks] = min(rank, reached.get(asks, rank))
 
     def effort(plan: SlabPlan) -> tuple:
-        return (
-            plan.stone_moves,
-            sum(step.action == MOVE_PART for step in plan.lifting_steps),
-            plan.lifting_stops,
-        )
+        return _effort(option_figures([plan], 0))
 
     better_slabs: dict[tuple, tuple] = {}
 
@@ -1936,36 +2219,38 @@ def _suggest(
         if loose:
             orders: list = [*_ORDERS, *_some_orders(loose, pieces)]
             tried = set()
-            for clear, align in itertools.product(clear_modes, ("hv", "h", "v", "")):
-                for order in orders:
-                    for split in _SPLITS:
-                        if align and split != "maxrects":
-                            continue        # needs every free rectangle
-                        if score(best[1])[:4] == (0, 0, 0, 0):
-                            break
-                        states, left = _run_variant(
-                            [geo], pieces,
-                            loose, held, rules, spacing, order, split, clear, zone, allow_ask,
-                            align=align,
-                        )
-                        new = tuple(sorted(states[0].placed))
-                        if left or new in tried:
-                            continue
-                        tried.add(new)
-                        states[0].idx = si
-                        for policy in policies:
-                            got = slab_plan(states[0], new, policy)
-                            if got is not None and score(got) < score(best[1]):
-                                best = (new, got)
+            for spacing, clear, align, order, split in itertools.product(
+                spacings, clear_modes, ("hv", "h", "v", ""), orders, _SPLITS,
+            ):
+                if align and split != "maxrects":
+                    continue                # needs every free rectangle
+                now = score(best[1])
+                if not any(now[:5]):
+                    break
+                # With one side by hand and nothing else, only a layout
+                # that needs none is better: pieces are not moved apart for more.
+                one_left = now[:3] == (0, 0, 1)
+                states, left = _run_variant(
+                    [geo], pieces, loose, held, rules, spacing, order, split,
+                    clear, zone, allow_ask, align=align, all_or_nothing=True,
+                )
+                new = tuple(sorted(states[0].placed))
+                if left or new in tried:
+                    continue
+                tried.add(new)
+                for policy in policies:
+                    at, got = cut_it(si, new, policy, zone, allow_ask, not one_left)
+                    if got is not None and score(got) < score(best[1]):
+                        best = (at, got)
         better_slabs[key] = best
         return best
 
-    def fit_most(si: int, layout, zone: int, allow_ask: bool):
-        """The same slab without moving a part aside: all its pieces if
-        they fit in another way, otherwise without the smallest free piece
+    def fit_most(si: int, layout, zone: int, allow_ask: bool, may_drop: bool):
+        """A slab that cannot be cut as laid out: all its pieces if they
+        fit in another way, otherwise without the smallest free piece
         that makes it possible. ``(layout, plan, pieces left out)``."""
         new, plan = lay_out_again(si, layout, None, zone, allow_ask)
-        if plan is not None:
+        if plan is not None or not may_drop:
             return new, plan, []
         locked = {row[0] for row in fixed if row[1] == si}
         loose = sorted(
@@ -1998,12 +2283,15 @@ def _suggest(
         for keep_clear in clear_modes:
             for large_first in slab_prefs:
                 for order in _ORDERS:
-                    for split in _SPLITS:
-                        try_variant(zone, allow_ask, keep_clear, large_first, order, split)
+                    for split, spacing in itertools.product(_SPLITS, spacings):
+                        try_variant(
+                            zone, allow_ask, keep_clear, large_first, order, split, spacing)
+
+    if beat is not None and not candidates:
+        return []
 
     # Fewest pieces left out always comes first, then (for the first two
-    # of these) fewest slabs, then fewest stone moves and fewest stops for
-    # lifting. After that:
+    # of these) fewest slabs, then the least work (_effort). After that:
     #  * least_waste     - fewest pieces past the
     #                      usable rectangle, then fewest run-out clashes,
     #                      then least scrap;
@@ -2012,23 +2300,19 @@ def _suggest(
     keys = {
         "least_waste": lambda c: (
             c["figures"].pieces_not_placed, c["figures"].slabs_used,
-            c["figures"].stone_moves, c["figures"].parts_moved_aside,
-            c["figures"].lifting_stops,
-            c["figures"].pieces_outside_usable, c["figures"].run_out_clashes,
+            *_effort(c["figures"]), c["figures"].pieces_outside_usable, c["figures"].run_out_clashes,
             c["figures"].scrap_area_m2, c["figures"].cuts_stopping_inside,
             c["figures"].cuts, -c["figures"].shared_cuts, c["n"],
         ),
         "largest_offcut": lambda c: (
             c["figures"].pieces_not_placed,
-            c["figures"].stone_moves, c["figures"].parts_moved_aside,
-            c["figures"].lifting_stops, c["figures"].pieces_outside_usable,
+            *_effort(c["figures"]), c["figures"].pieces_outside_usable,
             c["figures"].run_out_clashes, -c["figures"].largest_offcut_m2,
             c["figures"].scrap_area_m2, c["figures"].cuts_stopping_inside, c["n"],
         ),
         "fewest_cuts": lambda c: (
             c["figures"].pieces_not_placed,
-            c["figures"].stone_moves, c["figures"].parts_moved_aside,
-            c["figures"].lifting_stops, c["figures"].pieces_outside_usable,
+            *_effort(c["figures"]), c["figures"].pieces_outside_usable,
             c["figures"].run_out_clashes, c["figures"].cuts,
             c["figures"].cuts_stopping_inside, -c["figures"].shared_cuts,
             c["figures"].scrap_area_m2, c["n"],
@@ -2063,8 +2347,7 @@ def _suggest(
                         or figures.slabs_needing_approval > 0
                     ),
                     approved=False,
-                    lifting=figures.lifting_stops > 0,
-                    confirm_with_factory=figures.parts_moved_aside > 0,
+                    **option_marks(cand["plans"]),
                 )
                 option.check = checker.check_plan(
                     slabs, pieces, rules, option, pattern=pattern,
@@ -2160,6 +2443,88 @@ def _suggest(
         option.check = checker.check_plan(slabs, pieces, rules, option, pattern=pattern)
         options.append(option)
     return options
+
+
+def option_marks(slabs: Sequence[SlabPlan]) -> dict:
+    """What a plan has to say about lifting, hand work and stone moves."""
+    lifts = [(s.slab_id, q) for s in slabs for step in s.lifting_steps for q in step.lifted]
+    where = {
+        CHECK_GRIP: [s.slab_id for s in slabs if s.check_vacuum_grips],
+        POROUS: [s.slab_id for s in slabs if s.porous_surface],
+        LARGE_PIECE: [sid for sid, q in lifts if q.large_piece],
+        CHECK_WEIGHT: [sid for sid, q in lifts if q.check_weight],
+    }
+    return {
+        "lifting": any(s.lifting_steps for s in slabs),
+        "two_stage": any(s.hand_cuts for s in slabs),
+        "check_vacuum_grips": bool(where[CHECK_GRIP]),
+        "porous_surface": bool(where[POROUS]),
+        "large_piece": bool(where[LARGE_PIECE]),
+        "check_weight": bool(where[CHECK_WEIGHT]),
+        "vacuum_reason": " ".join(
+            f"{text[0].upper()}{text[1:]} (slab {', '.join(dict.fromkeys(ids))})."
+            for text, ids in where.items() if ids),
+        "match_vein": any(s.match_vein for s in slabs),
+    }
+
+
+def _left_out(geo: _SlabGeo, rules: CuttingRules) -> str:
+    how = (
+        "neither lifting nor finishing by hand" if geo.lift and geo.by_hand
+        else "lifting does not" if geo.lift
+        else f"finishing by hand, with {rules.hand_gap:g} mm of extra stone, does not"
+    )
+    verb = " makes" if geo.lift and geo.by_hand else " make"
+    return (
+        f"On slab {geo.spec.slab_id!r} the blade would run into a piece next to it, and "
+        f"{how}{verb} room for it."
+        + (" The machine vacuum cannot hold this slab."
+           if geo.vacuum == "no" else "")
+    )
+
+
+def _with_room_for_hand_cuts(
+    geo: _SlabGeo, pieces: Sequence[PieceSpec], layout, rules: CuttingRules,
+    max_len: Optional[float], zone: int, allow_ask: bool,
+) -> list[tuple]:
+    """The same layout with pieces moved apart where a side has to be
+    finished by hand. Only layouts in which every piece still lies where
+    it may: in the work area, on the stone and clear of defects."""
+    sawn = [row for row in layout if pieces[row[0]].needs_straight_cuts]
+    others = [row for row in layout if not pieces[row[0]].needs_straight_cuts]
+    blockers = [
+        c for pi, x, y, w, h, rot in others
+        for c in cover_rects(reserved_shape(pieces[pi], x, y, w, h, rot))
+    ]
+    locked = {n for n, row in enumerate(sawn) if pieces[row[0]].vein_locked}
+    slack = rules.tolerance if zone == 0 else 0.0
+    x0, y0, x1, y1 = geo.zones[zone]
+    blocked = geo.blocked[1 if allow_ask else 0]
+
+    def fine(r: Rect) -> bool:
+        x, y, w, h = r
+        me = box(x, y, x + w, y + h)
+        return (
+            x >= x0 - EPS and y >= y0 - EPS
+            and x + w <= x1 + slack + EPS and y + h <= y1 + slack + EPS
+            and not touches_any(r, geo.air[zone]) and not touches_any(r, blocked["rects"])
+            and not any(x + EPS < a < x + w - EPS and y + EPS < b < y + h - EPS
+                        for a, b in blocked["points"])
+            and not any(poly.intersection(me).area > 1e-3 for _, poly in blocked["polys"])
+        )
+
+    rects = [tuple(row[1:5]) for row in sawn]
+    out = []
+    for moved in make_room(
+        geo.frame, rects, locked, rules.blade, rules.run_out, rules.hand_gap, blockers,
+        None, max_len, locked, (x0, y0, x1 + slack, y1 + slack),
+    ):
+        if all(new == old or fine(new) for new, old in zip(moved, rects)):
+            out.append(tuple(sorted(others + [
+                (row[0], *(round(v, 6) for v in new[:2]), row[3], row[4], row[5])
+                for row, new in zip(sawn, moved)
+            ])))
+    return out
 
 
 def _some_orders(members: Sequence[int], pieces: Sequence[PieceSpec]) -> list[tuple[int, ...]]:

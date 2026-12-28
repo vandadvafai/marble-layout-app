@@ -110,25 +110,34 @@ def test_neighbours_whose_tops_differ_by_less_than_the_blade_can_be_cut(step):
     assert all(o["check"]["passed"] for o in options)
     best = min(options, key=lambda o: o["figures"]["pieces_not_placed"])
     assert best["unplaced"] == [] and best["figures"]["pieces_placed"] == 3
-    # These three can only be cut by moving an unfinished part aside. That
-    # is marked, and the best plan without it comes first.
+    # These three can only be cut by moving an unfinished part aside: with
+    # the machine vacuum, and it is said what has to be checked first.
     if step:
-        assert best["objective"] == "with_moved_part" and best["confirm_with_factory"]
-        assert best["confirm_reason"].startswith("Confirm with the factory")
-        assert any(s["confirm_with_factory"] for s in best["slabs"])
-        assert not options[0]["confirm_with_factory"]
-        assert options[0]["figures"]["parts_moved_aside"] == 0
+        assert best["objective"] == "with_lifting" and options[0] == best
+        assert best["figures"]["parts_moved_aside"] >= 1
+        parts = [st for s in best["slabs"] for st in s["lifting_steps"]
+                 if st["action"] == "move_part"]
+        for st in parts:
+            (moved,) = st["lifted"]
+            assert moved["how"] == "machine_vacuum" and moved["piece"] is None
+            assert 300 <= min(moved["length_mm"], moved["width_mm"])
+            assert max(moved["length_mm"], moved["width_mm"]) <= 3000
+            assert "machine vacuum" in st["text"]
+        assert best["check_vacuum_grips"]            # no finish was sent
         slab_plan = PlanOption.model_validate(best).slabs[0]
         # Sent back without the mark, /check puts it on again.
         for s in best["slabs"]:
-            s["confirm_with_factory"] = False
+            s["check_vacuum_grips"] = False
         again = client.post(f"{URL}/check", json={
-            **body, "plan": {**best, "confirm_with_factory": False}}).json()
-        assert again["check"]["passed"] and again["plan"]["confirm_with_factory"]
+            **body, "plan": {**best, "check_vacuum_grips": False}}).json()
+        assert again["check"]["passed"] and again["plan"]["check_vacuum_grips"]
         # The drawing says it too, in both languages.
-        for language, words in (("en", "CONFIRM WITH THE FACTORY"), ("fa", "با کارخانه تأیید شود")):
+        for language, loud, words in (
+            ("en", "CHECK THAT THE VACUUM GRIPS", "MOVE PART ASIDE"),
+            ("fa", "گیرایی وکیوم بررسی شود", "جابه‌جایی بخش بریده‌نشده"),
+        ):
             dxf = slab_dxf_bytes(slab_plan, LIFT, language=language)
-            assert any(words in t for t in _texts(dxf, "DIMENSIONS"))
+            assert any(loud in t for t in _texts(dxf, "DIMENSIONS"))
             assert any(words in t for t in _texts(dxf, "LIFTING"))
 
 

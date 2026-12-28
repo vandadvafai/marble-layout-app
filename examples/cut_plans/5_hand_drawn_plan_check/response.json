@@ -1,6 +1,6 @@
 {
   "contract_version": "3",
-  "engine_version": "0.1.46",
+  "engine_version": "0.1.47",
   "approved": false,
   "check": {
     "passed": true,
@@ -41,6 +41,9 @@
       "cuts_clear_of_pieces",
       "run_out_clear",
       "lifting_steps",
+      "vacuum",
+      "hand_cuts",
+      "match_vein",
       "cut_length",
       "edge_to_edge_claims",
       "offcuts",
@@ -73,8 +76,14 @@
     "approval_reason": "",
     "lifting": false,
     "lifting_reason": "",
-    "confirm_with_factory": false,
-    "confirm_reason": "",
+    "two_stage": false,
+    "two_stage_reason": "",
+    "check_vacuum_grips": false,
+    "porous_surface": false,
+    "large_piece": false,
+    "check_weight": false,
+    "vacuum_reason": "",
+    "match_vein": false,
     "figures": {
       "pieces_placed": 10,
       "pieces_not_placed": 0,
@@ -95,7 +104,11 @@
       "pieces_needing_approval": 0,
       "slabs_needing_approval": 1,
       "lifting_stops": 0,
+      "pieces_lifted_by_hand": 0,
       "parts_moved_aside": 0,
+      "largest_lift_m2": 0.0,
+      "heaviest_lift_kg": null,
+      "hand_cuts": 0,
       "stone_moves": 0,
       "cuts_near_machine_limit": 0,
       "cuts_over_machine_limit": 0
@@ -365,9 +378,15 @@
             "stone_moves": 0
           }
         ],
+        "two_stage": false,
+        "hand_cuts": [],
         "lifting_steps": [],
         "lifting_stops": 0,
-        "confirm_with_factory": false,
+        "match_vein": false,
+        "vacuum_ok": "unknown",
+        "thickness_mm": null,
+        "check_vacuum_grips": false,
+        "porous_surface": false,
         "stone_moves": 0,
         "offcuts": [
           {
@@ -619,9 +638,15 @@
             "stone_moves": 0
           }
         ],
+        "two_stage": false,
+        "hand_cuts": [],
         "lifting_steps": [],
         "lifting_stops": 0,
-        "confirm_with_factory": false,
+        "match_vein": false,
+        "vacuum_ok": "unknown",
+        "thickness_mm": null,
+        "check_vacuum_grips": false,
+        "porous_surface": false,
         "stone_moves": 0,
         "offcuts": [
           {
@@ -725,6 +750,9 @@
         "cuts_clear_of_pieces",
         "run_out_clear",
         "lifting_steps",
+        "vacuum",
+        "hand_cuts",
+        "match_vein",
         "cut_length",
         "edge_to_edge_claims",
         "offcuts",
@@ -834,8 +862,91 @@
       "unit": "yes/no",
       "kind": "never_break",
       "status": "confirmed",
-      "note": "The factory can do this: the operator stops the blade, lifts a piece that is already cut free, and continues. False: only plans without lifting are offered. True: a plan with lifting is offered as well, when it places more pieces or saves a slab. Every stop is listed in lifting_steps. Off by default so that nobody receives a plan with stops without asking for it.",
+      "note": "The factory can do this: the operator stops the blade, lifts a piece that is already cut free with the vacuum, moves it as far as the run-out, and continues. Only on slabs the vacuum can hold (vacuum_ok). False: only plans without lifting are offered. True: a plan with lifting is offered as well, when it places more pieces or saves a slab. Every stop is listed in lifting_steps. Off by default so that nobody receives a plan with stops without asking for it.",
       "value": false
+    },
+    "vacuum_by_finish": {
+      "unit": "yes/no/unknown per finish",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The machine vacuum needs a smooth surface; it keeps the position of the stone. Any other finish is unknown. A slab's own vacuum_ok goes before this list, except that a finish with 'no' is never lifted with it.",
+      "value": {
+        "Polished": "yes",
+        "Honed": "yes",
+        "Hydro": "yes",
+        "Leather": "yes",
+        "Linear": "yes",
+        "Rock": "no",
+        "Super Rock": "no"
+      }
+    },
+    "vacuum_min_short_side_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Machine vacuum: the smallest side it can hold.",
+      "value": 300.0
+    },
+    "vacuum_max_long_side_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "Machine vacuum: the longest side it can hold. Never a whole slab.",
+      "value": 3000.0
+    },
+    "vacuum_large_piece_mm": {
+      "unit": "mm x mm",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Anything larger is marked 'large piece, check the vacuum'.",
+      "value": [
+        1550.0,
+        1420.0
+      ]
+    },
+    "porous_finishes": {
+      "unit": "finishes",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "Marked 'porous surface' at the vacuum; smaller pieces are preferred.",
+      "value": [
+        "Leather"
+      ]
+    },
+    "hand_lift_max_kg": {
+      "unit": "kg",
+      "kind": "never_break",
+      "status": "unconfirmed",
+      "note": "By hand: only a finished piece, cut free on all sides, that is too narrow for the vacuum or has a textured surface.",
+      "value": 50.0
+    },
+    "thickness_if_unknown_mm": {
+      "unit": "mm",
+      "kind": "prefer",
+      "status": "unconfirmed",
+      "note": "For a slab sent without a thickness: only to decide whether a piece is light enough to lift by hand. Never shown as a weight.",
+      "value": 30.0
+    },
+    "stone_density_t_m3": {
+      "unit": "t/m3",
+      "kind": "prefer",
+      "status": "confirmed",
+      "note": "For the weight of a lifted piece: length x width x thickness.",
+      "value": 2.7
+    },
+    "two_stage_plans": {
+      "unit": "yes/no",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The saw cuts full strips, then workers cut the pieces to size by hand. Offered when it places more pieces or saves a slab.",
+      "value": true
+    },
+    "hand_cut_extra_mm": {
+      "unit": "mm",
+      "kind": "never_break",
+      "status": "confirmed",
+      "note": "The least extra stone beside a piece on every side that is finished by hand. It is waste. Two such sides facing each other each need their own.",
+      "value": 50.0
     },
     "allow_rotation_90": {
       "unit": "yes/no",
@@ -993,6 +1104,8 @@
     }
   },
   "unconfirmed_rules": [
+    "hand_lift_max_kg",
+    "thickness_if_unknown_mm",
     "allow_rotation_90",
     "min_piece_side_mm",
     "max_cut_length_mm",

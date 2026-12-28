@@ -50,6 +50,9 @@ class SlabSpec:
     # True = dense stone (black granite). None = not known.
     dense: Optional[bool] = None
     finish: str = ""
+    # Can the vacuum hold a piece of this slab? "yes", "no" or "unknown",
+    # as sent. The finish can overrule it: see CuttingRules.vacuum_for.
+    vacuum_ok: Optional[str] = None
     defects: tuple[DefectSpec, ...] = ()
     status: Optional[str] = None
     # Vein direction / pattern family. A piece with a ``required_group``
